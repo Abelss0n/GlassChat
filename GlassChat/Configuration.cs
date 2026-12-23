@@ -312,6 +312,7 @@ public class Tab
     [NonSerialized] public UsedChannel CurrentChannel = new();
 
     [NonSerialized] public Guid Identifier = Guid.NewGuid();
+    [NonSerialized] public float TimestampColumnWidth;
 
     public bool Matches(Message message)
     {

@@ -29,6 +29,37 @@ public partial class ChatLog : Window, IChatWindow
 
     public bool TellSpecial;
     private readonly Stopwatch LastResize = new();
+    private (nint Font, float Size, string Pattern, string Separator, string Am, string Pm) TimestampMetrics;
+    private float TimestampWidth;
+
+    private CultureInfo TimestampCulture => Plugin.Config.Use24HourClock
+        ? CultureInfo.GetCultureInfo("de-DE")
+        : CultureInfo.CurrentCulture;
+
+    private unsafe float GetTimestampWidth()
+    {
+        var culture = TimestampCulture;
+        var format = culture.DateTimeFormat;
+        var metrics = ((nint)ImGui.GetFont().Handle, ImGui.GetFontSize(), format.ShortTimePattern,
+            format.TimeSeparator, format.AMDesignator, format.PMDesignator);
+        if (TimestampMetrics == metrics)
+            return TimestampWidth;
+
+        // Visible rows change as text wraps. Size independently of them so scrolling
+        // cannot change the wrap width. Measure proportional digits and local AM/PM
+        // labels only when the font or short time format changes.
+        var width = 0f;
+        var day = DateTime.Today;
+        for (var minute = 0; minute < 24 * 60; minute++)
+        {
+            var label = day.AddMinutes(minute).ToString("t", culture);
+            width = MathF.Max(width, ImGui.CalcTextSize(label).X);
+        }
+
+        TimestampMetrics = metrics;
+        TimestampWidth = width;
+        return width;
+    }
 
     // Used to detect channel changes for the webinterface
     public Chunk[] PreviousChannel = [];
@@ -694,10 +725,11 @@ public partial class ChatLog : Window, IChatWindow
             if (!table.Success)
                 return;
 
-            ImGui.TableSetupColumn("timestamps", ImGuiTableColumnFlags.WidthFixed);
+            var timestampWidth = GetTimestampWidth();
+            ImGui.TableSetupColumn("timestamps", ImGuiTableColumnFlags.WidthFixed, timestampWidth);
             ImGui.TableSetupColumn("messages", ImGuiTableColumnFlags.WidthStretch);
 
-            DrawMessages(tab, handler, true, compact, oldCellPadding.Y);
+            DrawMessages(tab, handler, true, compact, oldCellPadding.Y, timestampWidth);
 
             using (ImRaii.PushStyle(ImGuiStyleVar.ItemSpacing, oldItemSpacing))
             using (ImRaii.PushStyle(ImGuiStyleVar.CellPadding, oldCellPadding))
@@ -712,7 +744,7 @@ public partial class ChatLog : Window, IChatWindow
         }
     }
 
-    private void DrawMessages(Tab tab, PayloadHandler handler, bool isTable, bool moreCompact = false, float oldCellPaddingY = 0)
+    private void DrawMessages(Tab tab, PayloadHandler handler, bool isTable, bool moreCompact = false, float oldCellPaddingY = 0, float timestampWidth = 0)
     {
         TextSelection.BeginLog(tab);
         try
@@ -720,7 +752,9 @@ public partial class ChatLog : Window, IChatWindow
             // This may produce ApplicationException which is catched below.
             using var messages = tab.Messages.GetReadOnly(3);
 
-            var reset = false;
+            // Each tab caches its own wrapped heights, including while inactive.
+            var reset = tab.TimestampColumnWidth != timestampWidth;
+            tab.TimestampColumnWidth = timestampWidth;
             if (LastResize is { IsRunning: true, Elapsed.TotalSeconds: > 0.25 })
             {
                 LastResize.Stop();
@@ -826,7 +860,7 @@ public partial class ChatLog : Window, IChatWindow
                 if (tab.DisplayTimestamp)
                 {
                     var localTime = message.Date.ToLocalTime();
-                    var timestamp = localTime.ToString("t", !Plugin.Config.Use24HourClock ? null : CultureInfo.CreateSpecificCulture("de-DE"));
+                    var timestamp = localTime.ToString("t", TimestampCulture);
                     if (isTable)
                     {
                         if (!Plugin.Config.HideSameTimestamps || timestamp != lastTimestamp)

@@ -28,6 +28,9 @@ tags:
   - Chat
   - Replacement
 changelog: |-
+  0.1.3
+  - Fixed a rare flicker in the modern chat layout where messages could repeatedly wrap and unwrap after a new message arrived.
+
   0.1.2
   - Fixed: the chat no longer bounces when you minimise or expand it with the arrow button. This fix was meant for 0.1.1 but missed the release.
 
