@@ -1,4 +1,4 @@
-﻿using System.Numerics;
+using System.Numerics;
 using GlassChat.Code;
 using GlassChat.GameFunctions.Types;
 using GlassChat.Resources;
@@ -22,7 +22,7 @@ public class Popout : Window, IChatWindow
 
     private long FrameTime; // set every frame
     private int ThemePushCount;
-    private bool MosaicPaddingPushed;
+    private bool GlassFramePaddingPushed;
     private bool UseGlass;
     private bool OnMainViewport = true;
     private long LastActivityTime = Environment.TickCount64;
@@ -110,12 +110,12 @@ public class Popout : Window, IChatWindow
         UseGlass = Plugin.Glass.WantsWindowGlass(OnMainViewport, Plugin.ChatLog.PopOutDocked[Idx]);
         if (UseGlass)
             Flags |= ImGuiWindowFlags.NoBackground;
-        MosaicPaddingPushed = Plugin.Glass.PushMosaicPadding(UseGlass);
+        GlassFramePaddingPushed = Plugin.Glass.PushGlassFramePadding(UseGlass);
     }
 
     public override unsafe void Draw()
     {
-        GlassHost.RestoreMosaicPadding(ref MosaicPaddingPushed);
+        GlassHost.RestoreGlassFramePadding(ref GlassFramePaddingPushed);
         OnMainViewport = ImGui.GetWindowViewport().Handle == ImGuiHelpers.MainViewport.Handle;
         if (UseGlass)
             Plugin.Glass.DrawWindowBackground((Tab.IndependentOpacity ? Tab.Opacity : Plugin.Config.WindowAlpha) / 100f);
@@ -175,7 +175,7 @@ public class Popout : Window, IChatWindow
 
     public override void PostDraw()
     {
-        GlassHost.RestoreMosaicPadding(ref MosaicPaddingPushed);
+        GlassHost.RestoreGlassFramePadding(ref GlassFramePaddingPushed);
         Plugin.ChatLog.PopOutDocked[Idx] = ImGui.IsWindowDocked();
 
         GlassHost.PopTheme(ThemePushCount);

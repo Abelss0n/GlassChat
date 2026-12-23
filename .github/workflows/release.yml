@@ -55,6 +55,8 @@ jobs:
         run: dotnet restore GlassChat.sln --locked-mode
 
       - name: Build
+        env:
+          SixLaborsLicenseKey: ${{ secrets.SIXLABORS_LICENSE_KEY }}
         run: dotnet build GlassChat.sln -c Release --no-restore
 
       - name: Create the GitHub Release

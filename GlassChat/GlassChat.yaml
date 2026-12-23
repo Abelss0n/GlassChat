@@ -28,6 +28,11 @@ tags:
   - Chat
   - Replacement
 changelog: |-
+  0.1.5
+  - Added ★ Onyx, ★ Diamond and ★ Ruby above ★ Stained in Settings > GlassChat > Theme.
+  - Onyx pairs smoked black glass with silver edges. Diamond adds prismatic reflections to a polished silver frame. Ruby combines deep red glass with crimson highlights.
+  - Updated ImageSharp, MessagePack and SQLite to address eight security advisories affecting the libraries used for emotes and chat history.
+
   0.1.4
   - Added four glass themes with matching tabs and input bars. Look for ★ Amethyst, ★ Sapphire, ★ Emerald and ★ Stained just below Default in Settings > GlassChat > Theme.
   - Stained adds a multicoloured frame and translucent glass panes behind the chat.

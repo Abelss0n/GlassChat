@@ -367,3 +367,6 @@ FodyWeavers.xsd
 TestResults
 *.db-shm
 *.db-wal
+
+# Local Six Labors licence
+sixlabors.lic

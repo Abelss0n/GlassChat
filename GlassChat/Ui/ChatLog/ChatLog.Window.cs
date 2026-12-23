@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
 using GlassChat.Code;
@@ -70,7 +70,7 @@ public partial class ChatLog : Window, IChatWindow
     private bool DrewThisFrame;
     private bool UseGlass;
     private int ThemePushCount;
-    private bool MosaicPaddingPushed;
+    private bool GlassFramePaddingPushed;
     private float WindowPaddingY;
 
     public bool IsHidden;
@@ -369,12 +369,12 @@ public partial class ChatLog : Window, IChatWindow
 
         ThemePushCount = Plugin.Glass.PushTheme();
         HideBuiltInGrip();
-        MosaicPaddingPushed = Plugin.Glass.PushMosaicPadding(UseGlass);
+        GlassFramePaddingPushed = Plugin.Glass.PushGlassFramePadding(UseGlass);
     }
 
     public override void PostDraw()
     {
-        GlassHost.RestoreMosaicPadding(ref MosaicPaddingPushed);
+        GlassHost.RestoreGlassFramePadding(ref GlassFramePaddingPushed);
         RestoreBuiltInGrip();
         GlassHost.PopTheme(ThemePushCount);
         ThemePushCount = 0;
@@ -399,7 +399,7 @@ public partial class ChatLog : Window, IChatWindow
     public override void Draw()
     {
         WindowPaddingY = ImGui.GetStyle().WindowPadding.Y;
-        GlassHost.RestoreMosaicPadding(ref MosaicPaddingPushed);
+        GlassHost.RestoreGlassFramePadding(ref GlassFramePaddingPushed);
         DrewThisFrame = true;
         try
         {
@@ -759,9 +759,9 @@ public partial class ChatLog : Window, IChatWindow
             using var messages = tab.Messages.GetReadOnly(3);
 
             // Each tab caches its own wrapped heights, including while inactive.
-            var inset = Plugin.Glass.MosaicInset;
-            var reset = tab.TimestampColumnWidth != timestampWidth || tab.MosaicInset != inset;
-            tab.MosaicInset = inset;
+            var inset = Plugin.Glass.GlassFrameInset;
+            var reset = tab.TimestampColumnWidth != timestampWidth || tab.GlassFrameInset != inset;
+            tab.GlassFrameInset = inset;
             tab.TimestampColumnWidth = timestampWidth;
             if (LastResize is { IsRunning: true, Elapsed.TotalSeconds: > 0.25 })
             {
