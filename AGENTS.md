@@ -22,16 +22,39 @@ Paths below are relative to GlassChat/ unless stated otherwise.
 - **Ipc/**, **IpcManager.cs** and the repository's ipc.md describe plugin integrations. Preserve public channel names, signatures and payloads. Check behavior with optional integrations absent.
 - **Http/** contains the optional web server and SvelteKit frontend. Preserve opt-in behavior, authentication and compatibility between server events and the browser client.
 
+## Six Labors licence
+
+ImageSharp 3.2.0 validates the licence at build time. The assembly name is `GlassChat` (case-sensitive). Players need no licence file.
+
+- **Local builds** — Keep the issued file outside the checkout at `%USERPROFILE%\.licenses\SixLabors\sixlabors.lic`. The Windows user variable `SixLaborsLicenseFile` points to that file. If a shell or IDE predates the variable, restart it or refresh the shell with the check below.
+- **Initial setup** — After saving the file, set the user variable once with `[Environment]::SetEnvironmentVariable('SixLaborsLicenseFile', "$env:USERPROFILE\.licenses\SixLabors\sixlabors.lic", 'User')`.
+- **GitHub Actions** — Store the complete single line from the issued file in the repository Actions secret `SIXLABORS_LICENSE_KEY`, including everything before `Assembly:`. Paste it as issued, without added quotes or escaping. The Build step in `.github/workflows/release.yml` maps it to `SixLaborsLicenseKey`. On renewal, replace both the local file and the secret.
+- Keep `sixlabors.lic` ignored. Never print the key, commit it, pass it on a command line or package it in `latest.zip`. If validation fails, check the file path, expiry and assembly name before changing dependencies.
+
 ## Build and verify
 
 Run these commands from the repository root with .NET 10 and Dalamud reference assemblies available. The release workflow sets DALAMUD_HOME to the directory containing those assemblies.
 
 ```powershell
+if (-not $env:SixLaborsLicenseFile) {
+    $env:SixLaborsLicenseFile = [Environment]::GetEnvironmentVariable('SixLaborsLicenseFile', 'User')
+}
+if (-not $env:SixLaborsLicenseFile -or -not (Test-Path -LiteralPath $env:SixLaborsLicenseFile -PathType Leaf)) {
+    throw 'Check SixLaborsLicenseFile and the local licence file.'
+}
 dotnet restore GlassChat.sln --locked-mode
 dotnet build GlassChat.sln -c Release --no-restore
 ```
 
 For frontend changes, run `npm ci`, `npm run check` and `npm run build` in GlassChat/Http/Frontend/. The plugin build extracts GlassChat/websiteBuild.zip. When shipping frontend changes, update that archive from the contents of build/ and verify the extracted Frontend/ layout and behavior.
+
+### Dalamud dev testing
+
+On the maintainer's machine, Dalamud loads **`C:\Github\GlassChat\GlassChat\bin\Release\GlassChat.dll`**. This is `GlassChat\bin\Release\GlassChat.dll` relative to the repository root. Debug builds, isolated test copies and the release ZIP do not update this path.
+
+Before handing off a test build, confirm the Release build succeeded and the registered DLL matches its output. Keep the matching dependencies alongside it. A stale DLL can remain after a failed build. If changes are missing, check the dev plugin path in Dalamud or the latest scan in `%APPDATA%\XIVLauncher\dalamud.log`. Disable the regular installed copy before reloading the dev plugin to avoid loading both.
+
+### Regression checks
 
 There is currently no dedicated automated test project. For code changes, build and select relevant regression checks below. For documentation alone, verify paths, commands and the diff.
 
