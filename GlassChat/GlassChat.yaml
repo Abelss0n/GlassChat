@@ -28,6 +28,11 @@ tags:
   - Chat
   - Replacement
 changelog: |-
+  0.1.4
+  - Added four glass themes with matching tabs and input bars. Look for ★ Amethyst, ★ Sapphire, ★ Emerald and ★ Stained just below Default in Settings > GlassChat > Theme.
+  - Stained adds a multicoloured frame and translucent glass panes behind the chat.
+  - Your selected theme stays in place after updating. Switching themes preserves your chat channel colours.
+
   0.1.3
   - Fixed a rare flicker in the modern chat layout where messages could repeatedly wrap and unwrap after a new message arrived.
 

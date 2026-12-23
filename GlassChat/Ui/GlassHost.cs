@@ -14,7 +14,7 @@ namespace GlassChat.Ui;
 /// selected theme (a Glasswork Look). Everything here runs on the draw thread
 /// and allocates nothing per frame; a theme change rebuilds its caches once.
 /// </summary>
-public sealed class GlassHost : IDisposable
+public sealed partial class GlassHost : IDisposable
 {
     /// <summary>
     /// Tint for themes whose panels are solid rather than glass, so the glass
@@ -81,7 +81,7 @@ public sealed class GlassHost : IDisposable
     public bool Enabled => Plugin.Config.GlassEnabled && !Layer.Faulted;
 
     /// <summary>
-    /// The keys of the selectable themes: Glasswork's built-in dark Looks.
+    /// The keys of the selectable themes: Glasswork's dark Looks and GlassChat's own themes.
     /// Light Looks are left out because chat channel colours are tuned for a
     /// dark background.
     /// </summary>
@@ -192,6 +192,8 @@ public sealed class GlassHost : IDisposable
         EnsureMaterials();
         var material = WindowMaterial with { Opacity = opacity };
         Layer.DrawWindowBackground(in material, ImGui.GetStyle().WindowRounding);
+        if (Jewel != null && opacity > 0f)
+            DrawJewelFrame(opacity, Jewel.Mosaic);
     }
 
     /// <summary>
@@ -252,7 +254,10 @@ public sealed class GlassHost : IDisposable
         MaterialFrost = frost;
 
         WindowMaterial = BaseWindowMaterial(customFrost ? Math.Clamp(frost, 0f, 1f) : null).Scaled(scale);
-        BarMaterial = GlassMaterial.Thin.Scaled(scale);
+        var bar = GlassMaterial.Thin;
+        if (Jewel != null)
+            bar = bar with { Tint = CurrentLook.SecondaryBackground, TintAmount = 0.52f };
+        BarMaterial = bar.Scaled(scale);
     }
 
     private GlassMaterial BaseWindowMaterial(float? frost)
@@ -277,8 +282,15 @@ public sealed class GlassHost : IDisposable
         LoadedTheme = key;
         ThemeActive = false;
         CurrentLook = Look.NeutralDark();
+        Jewel = Array.Find(JewelThemes, theme => theme.Key == key);
 
-        if (!string.IsNullOrEmpty(key) && Look.TryFromName(key, out var look) && look != null)
+        if (Jewel != null)
+        {
+            ApplyJewel(Jewel);
+            ThemeActive = true;
+            BuildThemeColours(CurrentLook);
+        }
+        else if (!string.IsNullOrEmpty(key) && Look.TryFromName(key, out var look) && look != null)
         {
             CurrentLook = look;
             ThemeActive = true;
@@ -305,7 +317,8 @@ public sealed class GlassHost : IDisposable
             accent.WithAlpha(0.3f), accent.WithAlpha(0.4f), accent.WithAlpha(0.55f),
             look.Separator, accent.WithAlpha(0.6f), accent,
             accent.WithAlpha(0.2f), accent.WithAlpha(0.5f), accent.WithAlpha(0.75f),
-            look.Fill, accent.WithAlpha(0.45f), accent.WithAlpha(0.6f), look.Fill, accent.WithAlpha(0.45f),
+            look.Fill, accent.WithAlpha(0.45f), Jewel == null ? accent.WithAlpha(0.6f) : Color.FromHex(Jewel.Selected, 0.84f),
+            look.Fill, accent.WithAlpha(0.45f),
             look.Separator, look.Separator,
             accent.WithAlpha(0.35f), accent,
         ];
@@ -321,6 +334,12 @@ public sealed class GlassHost : IDisposable
 
         var keys = new List<string>();
         var names = new List<string>();
+        foreach (var theme in JewelThemes)
+        {
+            keys.Add(theme.Key);
+            names.Add($"★ {theme.Name}");
+        }
+
         foreach (var key in Look.BuiltInNames)
         {
             if (!Look.TryFromName(key, out var look) || look == null || look.IsLight)

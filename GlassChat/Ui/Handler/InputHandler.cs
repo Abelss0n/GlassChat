@@ -109,6 +109,7 @@ public class InputHandler
 
                 ImGui.SetNextItemWidth(inputWidth);
                 ImGui.InputTextWithHint("##glasschat-input", isChatEnabled ? "": Language.ChatLog_DisabledInput, ref ChatInput, 500, flags, Callback);
+                Plugin.Glass.DrawJewelControl(InputFocused, false);
             }
             var inputActive = ImGui.IsItemActive();
             InputFocused = isChatEnabled && inputActive;

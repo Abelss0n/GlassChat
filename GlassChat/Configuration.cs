@@ -313,6 +313,7 @@ public class Tab
 
     [NonSerialized] public Guid Identifier = Guid.NewGuid();
     [NonSerialized] public float TimestampColumnWidth;
+    [NonSerialized] public float MosaicInset;
 
     public bool Matches(Message message)
     {

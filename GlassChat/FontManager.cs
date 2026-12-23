@@ -76,6 +76,7 @@ public class FontManager
                 builder.AddChar(c.Char);
 
             // various symbols
+            builder.AddChar('★');
             // French
             // Romanian
             // builder.AddText("←→↑↓《》■※☀★★☆♥♡ヅツッシ☀☁☂℃℉°♀♂♠♣♦♣♧®©™€$£♯♭♪✓√◎◆◇♦■□〇●△▽▼▲‹›≤≥<«“”─＼～");

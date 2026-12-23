@@ -70,6 +70,8 @@ public partial class ChatLog : Window, IChatWindow
     private bool DrewThisFrame;
     private bool UseGlass;
     private int ThemePushCount;
+    private bool MosaicPaddingPushed;
+    private float WindowPaddingY;
 
     public bool IsHidden;
     public HideState CurrentHideState { get; set; } = HideState.None;
@@ -367,10 +369,12 @@ public partial class ChatLog : Window, IChatWindow
 
         ThemePushCount = Plugin.Glass.PushTheme();
         HideBuiltInGrip();
+        MosaicPaddingPushed = Plugin.Glass.PushMosaicPadding(UseGlass);
     }
 
     public override void PostDraw()
     {
+        GlassHost.RestoreMosaicPadding(ref MosaicPaddingPushed);
         RestoreBuiltInGrip();
         GlassHost.PopTheme(ThemePushCount);
         ThemePushCount = 0;
@@ -394,6 +398,8 @@ public partial class ChatLog : Window, IChatWindow
 
     public override void Draw()
     {
+        WindowPaddingY = ImGui.GetStyle().WindowPadding.Y;
+        GlassHost.RestoreMosaicPadding(ref MosaicPaddingPushed);
         DrewThisFrame = true;
         try
         {
@@ -753,7 +759,9 @@ public partial class ChatLog : Window, IChatWindow
             using var messages = tab.Messages.GetReadOnly(3);
 
             // Each tab caches its own wrapped heights, including while inactive.
-            var reset = tab.TimestampColumnWidth != timestampWidth;
+            var inset = Plugin.Glass.MosaicInset;
+            var reset = tab.TimestampColumnWidth != timestampWidth || tab.MosaicInset != inset;
+            tab.MosaicInset = inset;
             tab.TimestampColumnWidth = timestampWidth;
             if (LastResize is { IsRunning: true, Elapsed.TotalSeconds: > 0.25 })
             {
@@ -949,6 +957,7 @@ public partial class ChatLog : Window, IChatWindow
             DrawTabAttention(tabI, tab);
             using var tabItem = ImRaii.TabItem($"{tab.Name}{unread}###log-tab-{tabI}", flags);
             RememberTabRect(tabI);
+            Plugin.Glass.DrawJewelControl(tabItem.Success, true);
             DrawTabContextMenu(tab, tabI);
 
             if (!tabItem.Success)
@@ -996,6 +1005,7 @@ public partial class ChatLog : Window, IChatWindow
                     DrawTabAttention(tabI, tab);
                     var clicked = ImGui.Selectable($"{tab.Name}{unread}###log-tab-{tabI}", Plugin.LastTab == tabI || Plugin.WantedTab == tabI);
                     RememberTabRect(tabI);
+                    Plugin.Glass.DrawJewelControl(Plugin.LastTab == tabI, true);
                     DrawTabContextMenu(tab, tabI);
 
                     if (!clicked && Plugin.WantedTab != tabI)

@@ -242,7 +242,7 @@ public partial class ChatLog
     /// doesn't move when the window collapses or expands.
     /// </summary>
     private float FooterTopY()
-        => ImGui.GetWindowHeight() - ImGui.GetStyle().WindowPadding.Y - FooterHeight;
+        => ImGui.GetWindowHeight() - WindowPaddingY - FooterHeight;
 
     /// <summary>
     /// Expanded counterpart of the collapsed anchoring: puts the footer at
@@ -365,7 +365,7 @@ public partial class ChatLog
         if (!LogCollapsed || !drewCollapsed || ImGui.IsWindowDocked())
             return;
 
-        var needed = CollapsedStartY + CollapsedPreviewHeight + FooterHeight + ImGui.GetStyle().WindowPadding.Y;
+        var needed = CollapsedStartY + CollapsedPreviewHeight + FooterHeight + WindowPaddingY;
         if (MathF.Abs(needed - LastWindowSize.Y) > 0.5f)
             ResizeKeepingBottom(needed);
     }
