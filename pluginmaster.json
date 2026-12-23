@@ -3,7 +3,7 @@
     "Author": "Abelsson",
     "Name": "GlassChat",
     "InternalName": "GlassChat",
-    "AssemblyVersion": "0.1.4.0",
+    "AssemblyVersion": "0.1.5.0",
     "Description": "GlassChat is a fork of Chat 2, a complete rewrite of the in-game chat window as a plugin.\nIt adds:\n\n- A real glass window background, with themes\n- Minimising the chat to just its input bar, with new messages shown briefly above it\n- A resize grip in the top-right corner\n\nAnd keeps everything from Chat 2:\n\n- Unlimited tabs\n- Tabs that always send to a certain channel\n- More flexible filtering\n- RGB channel colouring\n- Completely variable font size\n- Sidebar tabs\n- Unread counts\n- Emotes\n- Screenshot mode (obfuscate names)",
     "ApplicableVersion": "any",
     "RepoUrl": "https://github.com/Abelss0n/GlassChat",
@@ -19,11 +19,11 @@
     "CanUnloadAsync": false,
     "LoadPriority": 0,
     "Punchline": "A complete replacement for the in-game chat, on real glass.",
-    "Changelog": "0.1.4\n- Added four glass themes with matching tabs and input bars. Look for ★ Amethyst, ★ Sapphire, ★ Emerald and ★ Stained just below Default in Settings > GlassChat > Theme.\n- Stained adds a multicoloured frame and translucent glass panes behind the chat.\n- Your selected theme stays in place after updating. Switching themes preserves your chat channel colours.\n\n0.1.3\n- Fixed a rare flicker in the modern chat layout where messages could repeatedly wrap and unwrap after a new message arrived.\n\n0.1.2\n- Fixed: the chat no longer bounces when you minimise or expand it with the arrow button. This fix was meant for 0.1.1 but missed the release.\n\n0.1.1\nNew\n- Import your settings from Chat 2: Settings > GlassChat > Chat 2, then hold Ctrl and Shift and click Import. Your glass and chat bar settings are kept.\n- Select chat text by clicking and dragging over it, then copy it with Ctrl+C.\n\nFixes\n- The minimised chat no longer bounces when new messages appear, or when you minimise and expand it.\n\nChanges\n- Dragging on the message log now selects text instead of moving the chat window. Move the window by its tab bar or edges.",
+    "Changelog": "0.1.5\n- Added ★ Onyx, ★ Diamond and ★ Ruby above ★ Stained in Settings > GlassChat > Theme.\n- Onyx pairs smoked black glass with silver edges. Diamond adds prismatic reflections to a polished silver frame. Ruby combines deep red glass with crimson highlights.\n- Updated ImageSharp, MessagePack and SQLite to address eight security advisories affecting the libraries used for emotes and chat history.\n\n0.1.4\n- Added four glass themes with matching tabs and input bars. Look for ★ Amethyst, ★ Sapphire, ★ Emerald and ★ Stained just below Default in Settings > GlassChat > Theme.\n- Stained adds a multicoloured frame and translucent glass panes behind the chat.\n- Your selected theme stays in place after updating. Switching themes preserves your chat channel colours.\n\n0.1.3\n- Fixed a rare flicker in the modern chat layout where messages could repeatedly wrap and unwrap after a new message arrived.\n\n0.1.2\n- Fixed: the chat no longer bounces when you minimise or expand it with the arrow button. This fix was meant for 0.1.1 but missed the release.\n\n0.1.1\nNew\n- Import your settings from Chat 2: Settings > GlassChat > Chat 2, then hold Ctrl and Shift and click Import. Your glass and chat bar settings are kept.\n- Select chat text by clicking and dragging over it, then copy it with Ctrl+C.\n\nFixes\n- The minimised chat no longer bounces when new messages appear, or when you minimise and expand it.\n\nChanges\n- Dragging on the message log now selects text instead of moving the chat window. Move the window by its tab bar or edges.",
     "AcceptsFeedback": true,
-    "DownloadLinkInstall": "https://github.com/Abelss0n/GlassChat/releases/download/v0.1.4/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/Abelss0n/GlassChat/releases/download/v0.1.4/latest.zip",
-    "DownloadLinkTesting": "https://github.com/Abelss0n/GlassChat/releases/download/v0.1.4/latest.zip",
-    "LastUpdate": 1798056093
+    "DownloadLinkInstall": "https://github.com/Abelss0n/GlassChat/releases/download/v0.1.5/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/Abelss0n/GlassChat/releases/download/v0.1.5/latest.zip",
+    "DownloadLinkTesting": "https://github.com/Abelss0n/GlassChat/releases/download/v0.1.5/latest.zip",
+    "LastUpdate": 1798060604
   }
 ]
