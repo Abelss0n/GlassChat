@@ -28,6 +28,15 @@ tags:
   - Chat
   - Replacement
 changelog: |-
+  0.1.6
+  - Reduced the work needed to draw long chat histories by grouping messages outside the visible area.
+  - Improved text wrapping when resizing the main chat window and pop-outs. Each window now measures messages independently.
+  - Changing themes or renaming tabs keeps your current messages and unread counts. Only tabs affected by filter or history changes reload their history.
+  - Fixed an issue where queued messages from a previous character could appear after switching characters.
+  - Improved chat history searches while messages are arriving and added a backup before database upgrades.
+  - Improved web chat reliability when logging out or reconnecting and removed chat content from browser console logs.
+  - Emotes now retry loading after a temporary connection failure.
+
   0.1.5
   - Added ★ Onyx, ★ Diamond and ★ Ruby above ★ Stained in Settings > GlassChat > Theme.
   - Onyx pairs smoked black glass with silver edges. Diamond adds prismatic reflections to a polished silver frame. Ruby combines deep red glass with crimson highlights.

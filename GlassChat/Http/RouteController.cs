@@ -168,8 +168,26 @@ public class RouteController
         await ctx.Response.Send(ChatBoxTemplate);
     }
 
+    private async Task<bool> ApplyToSession(HttpContextBase ctx, int session, Action action)
+    {
+        var applied = await Plugin.Framework.RunOnFrameworkThread(() =>
+        {
+            if (!HostContext.IsActive || HostContext.Core.Plugin.Work.Token.IsCancellationRequested || session != HostContext.Core.SessionId)
+                return false;
+            action();
+            return true;
+        });
+        if (!applied)
+        {
+            ctx.Response.StatusCode = 409;
+            await ctx.Response.Send(JsonConvert.SerializeObject(new ErrorResponse("Chat session changed.")));
+        }
+        return applied;
+    }
+
     private async Task ReceiveMessage(HttpContextBase ctx)
     {
+        var session = HostContext.Core.SessionId;
         if (!await EnforceMediaType(ctx, "application/json"))
             return;
 
@@ -181,7 +199,8 @@ public class RouteController
             return;
         }
 
-        await Plugin.Framework.RunOnFrameworkThread(() => { HostContext.Core.SendHandler.SendWithoutContext(content.Message); });
+        if (!await ApplyToSession(ctx, session, () => HostContext.Core.SendHandler.SendWithoutContext(content.Message)))
+            return;
 
         ctx.Response.StatusCode = 201;
         await ctx.Response.Send(JsonConvert.SerializeObject(new OkResponse("Message was send to the channel.")));
@@ -189,6 +208,7 @@ public class RouteController
 
     private async Task ReceiveChannelSwitch(HttpContextBase ctx)
     {
+        var session = HostContext.Core.SessionId;
         if (!await EnforceMediaType(ctx, "application/json"))
             return;
 
@@ -200,7 +220,8 @@ public class RouteController
             return;
         }
 
-        await Plugin.Framework.RunOnFrameworkThread(() => { HostContext.Core.Plugin.Functions.Chat.SetChannelWithExtraChat(channel.Channel); });
+        if (!await ApplyToSession(ctx, session, () => HostContext.Core.Plugin.Functions.Chat.SetChannelWithExtraChat(channel.Channel)))
+            return;
 
         ctx.Response.StatusCode = 201;
         await ctx.Response.Send(JsonConvert.SerializeObject(new OkResponse("Channel switch was initiated.")));
@@ -208,6 +229,7 @@ public class RouteController
 
     private async Task ReceiveTabSwitch(HttpContextBase ctx)
     {
+        var session = HostContext.Core.SessionId;
         if (!await EnforceMediaType(ctx, "application/json"))
             return;
 
@@ -219,7 +241,8 @@ public class RouteController
             return;
         }
 
-        await Plugin.Framework.RunOnFrameworkThread(() => { HostContext.Core.Plugin.WantedTab = tab.Index; });
+        if (!await ApplyToSession(ctx, session, () => HostContext.Core.Plugin.WantedTab = tab.Index))
+            return;
 
         ctx.Response.StatusCode = 201;
         await ctx.Response.Send(JsonConvert.SerializeObject(new OkResponse("Tab switch was initiated.")));
@@ -232,18 +255,22 @@ public class RouteController
             Plugin.Log.Debug($"Client connected: {ctx.Guid}");
 
             var sse = new SSEConnection(HostContext.TokenSource.Token);
-            await HostContext.Core.PrepareNewClient(sse);
-            HostContext.EventConnections.Add(sse);
-
-            await sse.HandleEventLoop(ctx);
-
-            // It should always be done after return
-            if (sse.Done)
-                HostContext.EventConnections.Remove(sse);
+            if (!HostContext.Register(sse))
+                return;
+            try
+            {
+                await HostContext.Core.PrepareNewClient(sse);
+                await sse.HandleEventLoop(ctx);
+            }
+            finally
+            {
+                HostContext.Remove(sse);
+            }
         }
         catch (Exception ex)
         {
-            Plugin.Log.Error(ex, "Failed to finish the server event function");
+            if (!HostContext.Core.Plugin.Work.Token.IsCancellationRequested)
+                Plugin.Log.Error(ex, "Failed to finish the server event function");
         }
     }
     #endregion

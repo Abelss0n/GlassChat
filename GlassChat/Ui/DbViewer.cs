@@ -38,7 +38,9 @@ public class DbViewer : Window
     private bool OnlyCurrentCharacter = true;
     private readonly Dictionary<ChatType, (ChatSource, ChatSource)> SelectedChannels;
 
-    private bool IsProcessing;
+    private volatile bool IsProcessing;
+    private readonly object ResultLock = new();
+    private ulong? LastCharacter;
     private long ProcessingStart = Environment.TickCount64;
     private (DateTime Min, DateTime Max, int Page, bool Local, int ChannelCount) LastProcessed;
 
@@ -52,7 +54,7 @@ public class DbViewer : Window
     private Message[] Messages = [];  // Messages are only touched while processing is false
     private ConcurrentStack<Message> Filtered = [];  // Is used every frame, so ConcurrentStack for safety
 
-    private bool IsExporting;
+    private volatile bool IsExporting;
     private string InputPath = string.Empty;
     private IActiveNotification Notification = null!;
 
@@ -78,11 +80,25 @@ public class DbViewer : Window
         RespectCloseHotkey = false;
         DisableWindowSounds = true;
 
+        Plugin.ClientState.Logout += Logout;
         Plugin.Commands.Register("/glasschatViewer", "Get access to your message history, with simple filter options.", true).Execute += Toggle;
+    }
+
+    private void Logout(int _, int __)
+    {
+        lock (ResultLock)
+        {
+            LastCharacter = null;
+            LastProcessed = default;
+            Messages = [];
+            Filtered = [];
+            Count = 0;
+        }
     }
 
     public void Dispose()
     {
+        Plugin.ClientState.Logout -= Logout;
         Plugin.Commands.Register("/glasschatViewer", "Get access to your message history, with simple filter options.", true).Execute -= Toggle;
     }
 
@@ -207,7 +223,8 @@ public class DbViewer : Window
         if (DateWidget.Validate(MinimalDate, ref AfterDate, ref BeforeDate))
             DateRefresh();
 
-        if (!IsProcessing && LastProcessed != (AfterDate, BeforeDate, CurrentPage, OnlyCurrentCharacter, SelectedChannels.Count))
+        var character = SelectedCharacter();
+        if (!IsProcessing && (LastCharacter != character || LastProcessed != (AfterDate, BeforeDate, CurrentPage, OnlyCurrentCharacter, SelectedChannels.Count)))
         {
             // Page hasn't changed, so we reset it back to 1
             if (LastProcessed.Page == CurrentPage)
@@ -217,22 +234,26 @@ public class DbViewer : Window
             IsProcessing = true;
             ProcessingStart = Environment.TickCount64 + 1_000; // + 1 second
             LastProcessed = (AfterDate, BeforeDate, CurrentPage, OnlyCurrentCharacter, SelectedChannels.Count);
-            Task.Run(() =>
+            LastCharacter = character;
+            var channels = SelectedChannels.Keys.Select(type => (byte)type).ToArray();
+            var (after, before, page) = (AfterDate, BeforeDate, CurrentPage);
+            Plugin.Work.Run(token =>
             {
                 try
                 {
-                    ulong? character = OnlyCurrentCharacter ? Plugin.PlayerState.ContentId : null;
-                    var channels = SelectedChannels.Select(pair => (byte) pair.Key).ToArray();
-
-                    // We only want to fetch count if this is the first page
-                    if (CurrentPage == 1)
-                        Count = Plugin.MessageManager.Store.CountDateRange(AfterDate, BeforeDate, channels, character);
-
-                    using var rangeMessageEnumerator = Plugin.MessageManager.Store.GetPagedDateRange(AfterDate, BeforeDate, channels, character, CurrentPage - 1);
-                    Messages = rangeMessageEnumerator.ToArray();
-
-                    Filtered = Filter(Messages);
-                    NeedsScrollReset = true;
+                    var count = page == 1 ? Plugin.MessageManager.Store.CountDateRange(after, before, channels, character) : Count;
+                    using var rows = Plugin.MessageManager.Store.GetPagedDateRange(after, before, channels, character, page - 1);
+                    var messages = rows.ToArray();
+                    var filtered = Filter(messages);
+                    lock (ResultLock)
+                    {
+                        if (token.IsCancellationRequested || LastProcessed == default || LastCharacter != character)
+                            return;
+                        Count = count;
+                        Messages = messages;
+                        Filtered = filtered;
+                        NeedsScrollReset = true;
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -394,30 +415,44 @@ public class DbViewer : Window
         DateRefresh();
     }
 
+    // Capture on the framework thread. Only an explicit all-character selection uses null.
+    private ulong? SelectedCharacter() => OnlyCurrentCharacter ? Plugin.MessageManager.CurrentContentId : null;
+
+    private Message[] ReadExportRows(DateTime after, DateTime before, byte[] channels, ulong? character, CancellationToken token)
+    {
+        using var rows = Plugin.MessageManager.Store.GetDateRange(after, before, channels, character);
+        var result = new List<Message>();
+        foreach (var message in rows)
+        {
+            token.ThrowIfCancellationRequested();
+            result.Add(message);
+        }
+        return result.ToArray();
+    }
+
     private void CreateTxtBackup()
     {
+        var character = SelectedCharacter();
+        var channels = SelectedChannels.Keys.Select(type => (byte)type).ToArray();
+        var (after, before, folder) = (AfterDate, BeforeDate, InputPath);
         IsExporting = true;
-        Task.Run(async () =>
+        Plugin.Work.Run(async token =>
         {
             try
             {
-                ulong? character = OnlyCurrentCharacter ? Plugin.PlayerState.ContentId : null;
-                var channels = SelectedChannels.Select(pair => (byte)pair.Key).ToArray();
-
-                var rangeMessageEnumerator = Plugin.MessageManager.Store.GetDateRange(AfterDate, BeforeDate, channels, character);
-                var messageHistory = rangeMessageEnumerator.ToArray();
-                await rangeMessageEnumerator.DisposeAsync();
+                var messageHistory = ReadExportRows(after, before, channels, character, token);
 
                 var filteredHistory = Filter(messageHistory);
 
                 var sb = new StringBuilder();
-                await using var stream = new StreamWriter(Path.Join(InputPath, $"GlassChat_{DateTime.Now:yyyy_dd_M__HH_mm_ss}.txt"));
+                await using var stream = new StreamWriter(Path.Join(folder, $"GlassChat_{DateTime.Now:yyyy_dd_M__HH_mm_ss}.txt"));
 
                 var batch = 0;
                 foreach (var messages in filteredHistory.Batch(5000))
                 {
                     await Plugin.Framework.RunOnTick(() =>
                     {
+                        token.ThrowIfCancellationRequested();
                         foreach (var message in messages)
                         {
                             if (!Sheets.LogKindSheet.TryGetRow((uint)message.Code.Type, out var logKind))
@@ -432,7 +467,7 @@ public class DbViewer : Window
 
                             batch++;
                         }
-                    }, delayTicks: 5);
+                    }, delayTicks: 5, cancellationToken: token).WaitAsync(token);
 
                     Notification.Progress = (float)batch / filteredHistory.Count;
                     Notification.Content = $"Exported {batch} of {filteredHistory.Count} messages";
@@ -446,6 +481,11 @@ public class DbViewer : Window
                 Notification.Progress = 1.0f;
                 Notification.Content = "Done!!!";
                 Notification.Type = NotificationType.Success;
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                Notification.Content = "Export cancelled on unload";
+                Notification.Type = NotificationType.Warning;
             }
             catch (Exception ex)
             {
@@ -464,20 +504,17 @@ public class DbViewer : Window
 
     private void CreateTempJsonFile()
     {
+        var character = SelectedCharacter();
+        var channels = SelectedChannels.Keys.Select(type => (byte)type).ToArray();
+        var (after, before, folder) = (AfterDate, BeforeDate, InputPath);
         IsExporting = true;
-        Task.Run(async () =>
+        Plugin.Work.Run(async token =>
         {
             try
             {
-                var channels = SelectedChannels.Select(pair => (byte)pair.Key).ToArray();
-
-                var rangeMessageEnumerator = Plugin.MessageManager.Store.GetDateRange(AfterDate, BeforeDate, channels);
-                var messageHistory = rangeMessageEnumerator.ToArray();
-                await rangeMessageEnumerator.DisposeAsync();
+                var messageHistory = ReadExportRows(after, before, channels, character, token);
 
                 var filteredHistory = Filter(messageHistory);
-
-                await using var stream = new StreamWriter(Path.Join(InputPath, $"GlassChat_{DateTime.Now:yyyy_dd_M__HH_mm_ss}.json"));
 
                 var batch = 0;
                 var messageContainer = new Messages();
@@ -486,6 +523,7 @@ public class DbViewer : Window
                 {
                     foreach (var message in messages)
                     {
+                        token.ThrowIfCancellationRequested();
                         templates.Add(ReadMessageContent(message));
                         batch++;
                     }
@@ -493,26 +531,26 @@ public class DbViewer : Window
                     Notification.Progress = (float)batch / filteredHistory.Count;
                     Notification.Content = $"Exported {batch} of {filteredHistory.Count} messages";
 
-                    await Task.Delay(100);
+                    await Task.Delay(100, token);
                 }
 
                 messageContainer.Set = templates.ToArray();
-                await stream.WriteAsync(JsonConvert.SerializeObject(messageContainer));
+                await File.WriteAllTextAsync(Path.Join(folder, $"GlassChat_{DateTime.Now:yyyy_dd_M__HH_mm_ss}.json"), JsonConvert.SerializeObject(messageContainer));
                 templates.Clear();
 
-                await using (var fileStream = File.Open(Path.Join(InputPath, "gfdata.gfd"), FileMode.OpenOrCreate))
+                await using (var fileStream = File.Open(Path.Join(folder, "gfdata.gfd"), FileMode.OpenOrCreate))
                 {
                     await using var byteWriter = new BinaryWriter(fileStream);
                     byteWriter.Write(Plugin.DataManager.GetFile("common/font/gfdata.gfd")!.Data);
                 }
 
-                await using (var fileStream = File.Open(Path.Join(InputPath, "fonticon_ps5.tex"), FileMode.OpenOrCreate))
+                await using (var fileStream = File.Open(Path.Join(folder, "fonticon_ps5.tex"), FileMode.OpenOrCreate))
                 {
                     await using var byteWriter = new BinaryWriter(fileStream);
                     byteWriter.Write(Plugin.DataManager.GetFile<TexFile>("common/font/fonticon_ps5.tex")!.Data);
                 }
 
-                await using (var fileStream = File.Open(Path.Join(InputPath, "FFXIV_Lodestone_SSF.ttf"), FileMode.OpenOrCreate))
+                await using (var fileStream = File.Open(Path.Join(folder, "FFXIV_Lodestone_SSF.ttf"), FileMode.OpenOrCreate))
                 {
                     await using var byteWriter = new BinaryWriter(fileStream);
                     byteWriter.Write(Plugin.FontManager.GameSymFont);
@@ -522,9 +560,14 @@ public class DbViewer : Window
                 Notification.Content = "Done!!!";
                 Notification.Type = NotificationType.Success;
             }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                Notification.Content = "Export cancelled on unload";
+                Notification.Type = NotificationType.Warning;
+            }
             catch (Exception ex)
             {
-                Plugin.Log.Error(ex, "Failed creating txt backup");
+                Plugin.Log.Error(ex, "Failed creating JSON backup");
 
                 Notification.Content = "Error ...";
                 Notification.Type = NotificationType.Error;

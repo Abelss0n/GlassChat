@@ -30,7 +30,11 @@ public partial class Message
     public Guid ExtraChatChannel { get; }
 
     // Not stored in the database:
-    public int Hash { get; }
+    private readonly int TextHash;
+    private int? LinkHash;
+    public int Hash => Plugin.Config.CollapseKeepUniqueLinks
+        ? TextHash ^ (LinkHash ??= GenerateLinkHash())
+        : TextHash;
     public Dictionary<Guid, float?> Height { get; } = new();
     public Dictionary<Guid, bool> IsVisible { get; } = new();
 
@@ -48,7 +52,9 @@ public partial class Message
         ContentSource = contentSource;
         SortCodeV2 = Code.ToSortCodeV2();
         ExtraChatChannel = extraChatChannel;
-        Hash = GenerateHash();
+        TextHash = GenerateTextHash();
+        if (Plugin.Config.CollapseKeepUniqueLinks)
+            LinkHash = GenerateLinkHash();
 
         foreach (var chunk in sender.Concat(content))
             chunk.Message = this;
@@ -69,7 +75,9 @@ public partial class Message
         ContentSource = contentSource;
         SortCodeV2 = code.ToSortCodeV2();
         ExtraChatChannel = extraChatChannel;
-        Hash = GenerateHash();
+        TextHash = GenerateTextHash();
+        if (Plugin.Config.CollapseKeepUniqueLinks)
+            LinkHash = GenerateLinkHash();
 
         foreach (var chunk in sender.Concat(content))
             chunk.Message = this;
@@ -100,22 +108,16 @@ public partial class Message
         return tellTarget.ContentId == ContentId;
     }
 
-    private int GenerateHash()
-    {
-        var hash = SortCodeV2.GetHashCode()
-                   ^ ExtraChatChannel.GetHashCode()
-                   ^ string.Join("", Sender.Select(c => c.StringValue())).GetHashCode()
-                   ^ string.Join("", Content.Select(c => c.StringValue())).GetHashCode();
+    private int GenerateTextHash() =>
+        SortCodeV2.GetHashCode()
+        ^ ExtraChatChannel.GetHashCode()
+        ^ string.Join("", Sender.Select(c => c.StringValue())).GetHashCode()
+        ^ string.Join("", Content.Select(c => c.StringValue())).GetHashCode();
 
-        if (Plugin.Config.CollapseKeepUniqueLinks)
-        {
-            // Hash the link too for something like DeathRecap where the message is the same
-            // but the link is different
-            hash ^= string.Join("", Content.Select(c => c.Link?.GetHashCode())).GetHashCode();
-        }
-
-        return hash;
-    }
+    // A settings change can now keep existing messages. Cache the optional
+    // link contribution separately so their duplicate comparisons stay current.
+    private int GenerateLinkHash() =>
+        string.Join("", Content.Select(c => c.Link?.GetHashCode())).GetHashCode();
 
     private static Guid ExtractExtraChatChannel(SeString contentSource)
     {

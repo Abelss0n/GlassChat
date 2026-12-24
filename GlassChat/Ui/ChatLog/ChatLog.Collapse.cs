@@ -309,7 +309,6 @@ public partial class ChatLog
 
         try
         {
-            // This may produce ApplicationException, like the message log.
             using var messages = tab.Messages.GetReadOnly(3);
             var newest = NoticeAfter;
             for (var i = messages.Count - 1; i >= 0; i--)
@@ -336,7 +335,7 @@ public partial class ChatLog
             // Only messages after this one count next frame.
             NoticeAfter = newest;
         }
-        catch (ApplicationException)
+        catch (TimeoutException)
         {
             // Couldn't get the lock quickly; try again next frame.
         }

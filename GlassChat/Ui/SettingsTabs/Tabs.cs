@@ -177,7 +177,10 @@ public sealed class Tabs : ISettingsTab
 
                         var name = tab.TellTarget.Name;
                         if (ImGui.InputText("##targetInput", ref name, 21))
+                        {
                             tab.TellTarget.Name = name;
+                            tab.TellTarget.ContentId = 0;
+                        }
 
                         ImGui.SameLine();
 
@@ -198,10 +201,11 @@ public sealed class Tabs : ISettingsTab
                                         ImGui.Separator();
                                     }
 
-                                    if (ImGui.Selectable(world.Name.ToString(), selectedWorld == idx))
+                                    if (ImGui.Selectable(world.Name.ToString(), selectedWorld == idx) && tab.TellTarget.World != world.RowId)
                                     {
                                         selectedWorld = idx;
                                         tab.TellTarget.World = worlds[selectedWorld].RowId;
+                                        tab.TellTarget.ContentId = 0;
                                     }
                                 }
                             }

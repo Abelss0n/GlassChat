@@ -292,29 +292,25 @@ export class GlassChatWeb {
         this.connection = source('/sse')
 
         this.connection.select('close').subscribe((data: string) => {
-            console.log(`close: ${data}`)
             if (data) {
-                console.log('Closing SSE connection.');
                 this.connection.close();
             }
         });
 
         // new messages to be appended to the message list
         this.connection.select('new-message').subscribe((data: string) => {
-            console.log(`new-message: ${data}`)
             if (data) {
                 try {
                     let message: MessageResponse = JSON.parse(data);
                     this.addMessage(message);
-                } catch (error) {
-                    console.error(error);
+                } catch {
+                    console.error('Failed to process new-message event.');
                 }
             }
         });
 
         // a bulk of new messages, with a clear of the message list beforehand
         this.connection.select('bulk-messages').subscribe((data: string) => {
-            console.log(`bulk-messages: ${data}`)
             if (data) {
                 this.clearAllMessages();
                 try {
@@ -322,53 +318,49 @@ export class GlassChatWeb {
                     for (const message of messages.messages) {
                         this.addMessage(message);
                     }
-                } catch (error) {
-                    console.error(error);
+                } catch {
+                    console.error('Failed to process bulk-messages event.');
                 }
             }
         });
 
         this.connection.select('channel-switched').subscribe((data: string) => {
-            console.log(`channel-switched: ${data}`)
             if (data) {
                 try {
                     let channel: SwitchChannel = JSON.parse(data);
                     this.updateChannelHint(channel);
-                } catch (error) {
-                    console.error(error);
+                } catch {
+                    console.error('Failed to process channel-switched event.');
                 }
             }
         });
 
         // list of all channels
         this.connection.select('channel-list').subscribe((data: string) => {
-            console.log(`channel-list: ${data}`)
             if (data) {
                 try {
                     let channelList: ChannelList = JSON.parse(data);
                     this.updateChannels(channelList);
-                } catch (error) {
-                    console.error(error);
+                } catch {
+                    console.error('Failed to process channel-list event.');
                 }
             }
         });
 
         // tab switched
         this.connection.select('tab-switched').subscribe((data: string) => {
-            console.log(`tab-switched: ${data}`)
             if (data) {
                 try {
                     const chatTab: ChatTab = JSON.parse(data);
                     selectedTab.index = chatTab.index;
-                } catch (error) {
-                    console.error(error);
+                } catch {
+                    console.error('Failed to process tab-switched event.');
                 }
             }
         });
 
         // list of all tabs
         this.connection.select('tab-list').subscribe((data: string) => {
-            console.log(`tab-list: ${data}`)
             if (data) {
                 try {
                     const chatTabList: ChatTabList = JSON.parse(data);
@@ -376,15 +368,14 @@ export class GlassChatWeb {
                     for (const tab of chatTabList.tabs) {
                         knownTabs.push(tab);
                     }
-                } catch (error) {
-                    console.error(error);
+                } catch {
+                    console.error('Failed to process tab-list event.');
                 }
             }
         });
 
         // the unread state of a specific tab has changed
         this.connection.select('tab-unread-state').subscribe((data: string) => {
-            console.log(`tab-unread-state`, data)
             if (data) {
                 try {
                     const chatTabUnreadState: ChatTabUnreadState = JSON.parse(data);
@@ -394,10 +385,9 @@ export class GlassChatWeb {
                     }
                     else {
                         console.error("Unable to find tab!")
-                        console.error(chatTabUnreadState)
                     }
-                } catch (error) {
-                    console.error(error);
+                } catch {
+                    console.error('Failed to process tab-unread-state event.');
                 }
             }
         });

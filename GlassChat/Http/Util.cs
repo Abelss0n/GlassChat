@@ -2,9 +2,9 @@
 
 public static class WebserverUtil
 {
-    public static async Task<T> FrameworkWrapper<T>(Func<Task<T>> func)
+    public static async Task<T> FrameworkWrapper<T>(Func<Task<T>> func, CancellationToken token)
     {
-        return await Plugin.Framework.RunOnTick(func).ConfigureAwait(false);
+        return await Plugin.Framework.RunOnTick(func, cancellationToken: token).ConfigureAwait(false);
     }
 
     // From: https://github.com/NancyFx/Nancy/blob/master/src/Nancy/Request.cs#L176

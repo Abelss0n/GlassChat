@@ -18,7 +18,6 @@
 
             // Input box has been reset to empty, so resize it back to smaller box
             if (v.content === '') {
-                console.log("Empty chatbox, resize");
                 requiresResize = true;
                 return;
             }
@@ -27,7 +26,6 @@
             let original = v.content;
             v.content = v.content.replace(/(\r\n|\n|\r)/gm,"");
 
-            console.log(`${original.length} vs ${v.content.length}`);
             let hasChanged = original.length != v.content.length;
             if (hasChanged) {
                 skipNextCheck = true;
@@ -61,7 +59,6 @@
     }
 
     $effect(() => {
-        console.log(`Checking effect: ${requiresResize}`)
         if (requiresResize) {
             requiresResize = false;
             resize();

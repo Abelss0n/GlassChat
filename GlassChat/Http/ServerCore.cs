@@ -11,6 +11,18 @@ public class ServerCore : IAsyncDisposable
     public readonly Plugin Plugin;
     public readonly SendHandler SendHandler;
     private readonly HostContext HostContext;
+    private int Session;
+    internal int SessionId => Volatile.Read(ref Session);
+
+    public void ClearSession()
+    {
+        Interlocked.Increment(ref Session);
+        foreach (var client in HostContext.EventConnections)
+        {
+            client.OutboundQueue.Clear();
+            client.OutboundQueue.Enqueue(new BulkMessagesEvent(new Messages([])));
+        }
+    }
 
     public ServerCore(Plugin plugin)
     {
@@ -24,9 +36,9 @@ public class ServerCore : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        HttpClient.Dispose();
         Plugin.Framework.Update -= FrameworkUpdate;
-        await HostContext.DisposeAsync();
+        Interlocked.Increment(ref Session);
+        await HostContext.DisposeAsync().ConfigureAwait(false);
     }
 
     private void FrameworkUpdate(IFramework _)
@@ -46,11 +58,14 @@ public class ServerCore : IAsyncDisposable
     public async Task PrepareNewClient(SSEConnection sse)
     {
         // This takes long, so keep it outside the next frame
+        var session = SessionId;
         var messages = await HostContext.Processing.GetAllMessages();
 
         // Using the bulk message event to clear everything on the client side that may still exist
         await Plugin.Framework.RunOnTick(() =>
         {
+            if (!HostContext.IsActive || session != SessionId)
+                return;
             sse.OutboundQueue.Enqueue(new BulkMessagesEvent(messages));
 
             sse.OutboundQueue.Enqueue(new SwitchChannelEvent(HostContext.Processing.GetCurrentChannel()));
@@ -58,7 +73,7 @@ public class ServerCore : IAsyncDisposable
 
             sse.OutboundQueue.Enqueue(new ChatTabSwitchedEvent(HostContext.Processing.GetCurrentTab()));
             sse.OutboundQueue.Enqueue(new ChatTabListEvent(HostContext.Processing.GetAllTabs()));
-        });
+        }, cancellationToken: Plugin.Work.Token);
     }
 
     public void SendNewMessage(Message message)
@@ -66,14 +81,17 @@ public class ServerCore : IAsyncDisposable
         if (!HostContext.IsActive)
             return;
 
+        var session = SessionId;
         try
         {
             Plugin.Framework.RunOnTick(() =>
             {
+                if (!HostContext.IsActive || session != SessionId)
+                    return;
                 var bundledResponse = new NewMessageEvent(HostContext.Processing.ReadMessageContent(message));
                 foreach (var eventServer in HostContext.EventConnections)
                     eventServer.OutboundQueue.Enqueue(bundledResponse);
-            });
+            }, cancellationToken: Plugin.Work.Token);
         }
         catch (Exception ex)
         {
@@ -86,13 +104,19 @@ public class ServerCore : IAsyncDisposable
         if (!HostContext.IsActive)
             return;
 
+        var session = SessionId;
         try
         {
-            Plugin.Framework.RunOnTick(() =>
+            Plugin.Framework.RunOnTick(async () =>
             {
+                if (!HostContext.IsActive || session != SessionId)
+                    return;
+                var bulk = new BulkMessagesEvent(new Messages(await HostContext.Processing.ReadMessageList()));
+                if (!HostContext.IsActive || session != SessionId)
+                    return;
                 foreach (var eventServer in HostContext.EventConnections)
-                    eventServer.OutboundQueue.Enqueue(new BulkMessagesEvent(new Messages(HostContext.Processing.ReadMessageList().Result)));
-            });
+                    eventServer.OutboundQueue.Enqueue(bulk);
+            }, cancellationToken: Plugin.Work.Token);
         }
         catch (Exception ex)
         {
@@ -105,14 +129,17 @@ public class ServerCore : IAsyncDisposable
         if (!HostContext.IsActive)
             return;
 
+        var session = SessionId;
         try
         {
             Plugin.Framework.RunOnTick(() =>
             {
+                if (!HostContext.IsActive || session != SessionId)
+                    return;
                 var bundledResponse = new SwitchChannelEvent(new SwitchChannel(HostContext.Processing.ReadChannelName(channelName)));
                 foreach (var eventServer in HostContext.EventConnections)
                     eventServer.OutboundQueue.Enqueue(bundledResponse);
-            });
+            }, cancellationToken: Plugin.Work.Token);
         }
         catch (Exception ex)
         {
@@ -125,14 +152,17 @@ public class ServerCore : IAsyncDisposable
         if (!HostContext.IsActive)
             return;
 
+        var session = SessionId;
         try
         {
             Plugin.Framework.RunOnTick(() =>
             {
+                if (!HostContext.IsActive || session != SessionId)
+                    return;
                 var bundledResponse = new ChannelListEvent(HostContext.Processing.GetValidChannels());
                 foreach (var eventServer in HostContext.EventConnections)
                     eventServer.OutboundQueue.Enqueue(bundledResponse);
-            });
+            }, cancellationToken: Plugin.Work.Token);
         }
         catch (Exception ex)
         {
@@ -145,13 +175,18 @@ public class ServerCore : IAsyncDisposable
         if (!HostContext.IsActive)
             return;
 
+        var session = SessionId;
         try
         {
             Plugin.Framework.RunOnTick(async () =>
             {
                 foreach (var eventServer in HostContext.EventConnections)
-                    await HostContext.Core.PrepareNewClient(eventServer);
-            });
+                {
+                    if (!HostContext.IsActive || session != SessionId)
+                        return;
+                    await PrepareNewClient(eventServer);
+                }
+            }, cancellationToken: Plugin.Work.Token);
         }
         catch (Exception ex)
         {

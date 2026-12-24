@@ -2,6 +2,7 @@ using System.Collections;
 using GlassChat.Code;
 using GlassChat.GameFunctions.Types;
 using GlassChat.Resources;
+using GlassChat.Ui.ChatLog;
 using GlassChat.Util;
 using Dalamud;
 using Dalamud.Configuration;
@@ -158,6 +159,63 @@ public class Configuration : IPluginConfiguration
     // Migration safety
     public MigrationStatus MigrationStatus = MigrationStatus.NotStarted;
 
+    // Settings are edited on a snapshot. Only the live configuration owns the
+    // current messages, channels and activity accumulated while it was open.
+    internal List<Tab> ApplySettings(Configuration settings, bool layoutChanged)
+    {
+        var previous = Tabs.ToDictionary(tab => tab.Identifier);
+        var historyChanged = FilterIncludePreviousSessions != settings.FilterIncludePreviousSessions;
+        layoutChanged |= FontsEnabled != settings.FontsEnabled
+                         || PrettierTimestamps != settings.PrettierTimestamps
+                         || MoreCompactPretty != settings.MoreCompactPretty
+                         || HideSameTimestamps != settings.HideSameTimestamps
+                         || Use24HourClock != settings.Use24HourClock
+                         || SidebarTabView != settings.SidebarTabView
+                         || CollapseDuplicateMessages != settings.CollapseDuplicateMessages
+                         || CollapseKeepUniqueLinks != settings.CollapseKeepUniqueLinks
+                         || MaxLinesToRender != settings.MaxLinesToRender
+                         || ShowEmotes != settings.ShowEmotes
+                         || OverrideStyle != settings.OverrideStyle
+                         || ChosenStyle != settings.ChosenStyle;
+
+        UpdateFrom(settings, true);
+        List<Tab> reload = [];
+        foreach (var tab in Tabs)
+        {
+            if (!previous.TryGetValue(tab.Identifier, out var live))
+            {
+                reload.Add(tab);
+                continue;
+            }
+
+            tab.CurrentChannel = live.CurrentChannel;
+            tab.LastActivity = live.LastActivity;
+            tab.Unread = live.Unread;
+            tab.LastSendUnread = live.LastSendUnread;
+
+            // Matching a tell can resolve its ID while settings or history are open.
+            if (tab.TellTarget.Name == live.TellTarget.Name && tab.TellTarget.World == live.TellTarget.World
+                && (tab.TellTarget.ContentId == 0 || tab.TellTarget.ContentId == live.TellTarget.ContentId))
+                tab.TellTarget = live.TellTarget;
+            if (historyChanged || !live.HasSameFilter(tab))
+            {
+                reload.Add(tab);
+                continue;
+            }
+
+            tab.Messages = live.Messages;
+            tab.MainLayout = live.MainLayout;
+            tab.PopoutLayout = live.PopoutLayout;
+            if (layoutChanged || tab.DisplayTimestamp != live.DisplayTimestamp)
+            {
+                tab.MainLayout.Invalidate();
+                tab.PopoutLayout.Invalidate();
+            }
+        }
+
+        return reload;
+    }
+
     public void UpdateFrom(Configuration other, bool backToOriginal)
     {
         if (backToOriginal)
@@ -206,7 +264,7 @@ public class Configuration : IPluginConfiguration
         MaxLinesToRender = other.MaxLinesToRender;
         Use24HourClock = other.Use24HourClock;
         ShowEmotes = other.ShowEmotes;
-        BlockedEmotes = other.BlockedEmotes;
+        BlockedEmotes = other.BlockedEmotes.ToHashSet();
         FontsEnabled = other.FontsEnabled;
         ItalicEnabled = other.ItalicEnabled;
         ExtraGlyphRanges = other.ExtraGlyphRanges;
@@ -312,8 +370,37 @@ public class Tab
     [NonSerialized] public UsedChannel CurrentChannel = new();
 
     [NonSerialized] public Guid Identifier = Guid.NewGuid();
-    [NonSerialized] public float TimestampColumnWidth;
-    [NonSerialized] public float GlassFrameInset;
+    [NonSerialized] internal MessageLayout MainLayout = new();
+    [NonSerialized] internal MessageLayout PopoutLayout = new();
+
+    // Keep the displayed recipient and the send path in sync, including one-off replies.
+    public TellTarget? GetActiveTellTarget()
+    {
+        if (CurrentChannel.UseTempChannel)
+            return CurrentChannel.TempChannel == InputChannel.Tell ? CurrentChannel.TempTellTarget : null;
+
+        if (Channel == InputChannel.Tell && TellTarget.IsSet())
+            return TellTarget;
+
+        return (Channel ?? CurrentChannel.Channel) == InputChannel.Tell ? CurrentChannel.TellTarget : null;
+    }
+
+    internal bool HasSameFilter(Tab other)
+    {
+        // A dedicated tell tab ignores the normal channel selection.
+        var dedicated = Channel == InputChannel.Tell && TellTarget.IsSet();
+        var otherDedicated = other.Channel == InputChannel.Tell && other.TellTarget.IsSet();
+        if (dedicated || otherDedicated)
+            return dedicated && otherDedicated && AllSenderMessages == other.AllSenderMessages
+                   && TellTarget.Name == other.TellTarget.Name && TellTarget.World == other.TellTarget.World
+                   && TellTarget.ContentId == other.TellTarget.ContentId;
+
+        return ExtraChatAll == other.ExtraChatAll
+               && (ExtraChatAll || ExtraChatChannels.SetEquals(other.ExtraChatChannels))
+               && SelectedChannels.Count == other.SelectedChannels.Count
+               && SelectedChannels.All(pair => other.SelectedChannels.TryGetValue(pair.Key, out var source)
+                                               && source == pair.Value);
+    }
 
     public bool Matches(Message message)
     {
@@ -401,6 +488,8 @@ public class Tab
 
         private readonly List<Message> Messages;
         private readonly HashSet<Guid> TrackedMessageIds;
+        // Stable row numbers keep measured ranges valid as old messages expire.
+        private long FirstSequence;
 
         public MessageList()
         {
@@ -459,6 +548,7 @@ public class Tab
             LockSlim.Wait(-1);
             try
             {
+                FirstSequence += Messages.Count;
                 Messages.Clear();
                 TrackedMessageIds.Clear();
             }
@@ -470,16 +560,21 @@ public class Tab
 
         private void SortLocked()
         {
+            // Reordering invalidates every previously measured range.
+            FirstSequence += Messages.Count;
             Messages.Sort((a, b) => a.Date.CompareTo(b.Date));
         }
 
         private void PruneMaxLocked(int max)
         {
-            while (Messages.Count > max)
-            {
-                TrackedMessageIds.Remove(Messages[0].Id);
-                Messages.RemoveAt(0);
-            }
+            var excess = Messages.Count - max;
+            if (excess <= 0)
+                return;
+
+            for (var i = 0; i < excess; i++)
+                TrackedMessageIds.Remove(Messages[i].Id);
+            Messages.RemoveRange(0, excess);
+            FirstSequence += excess;
         }
 
         /// <summary>
@@ -487,7 +582,8 @@ public class Tab
         /// </summary>
         public async Task<Message[]> GetCopy(int millisecondsTimeout = -1)
         {
-            await LockSlim.WaitAsync(millisecondsTimeout);
+            if (!await LockSlim.WaitAsync(millisecondsTimeout))
+                throw new TimeoutException("Timed out copying chat messages.");
             try
             {
                 return Messages.ToArray();
@@ -504,12 +600,15 @@ public class Tab
         /// </summary>
         public RLockedMessageList GetReadOnly(int millisecondsTimeout = -1)
         {
-            LockSlim.Wait(millisecondsTimeout);
-            return new RLockedMessageList(LockSlim, Messages);
+            if (!LockSlim.Wait(millisecondsTimeout))
+                throw new TimeoutException("Timed out reading chat messages.");
+            return new RLockedMessageList(LockSlim, Messages, FirstSequence);
         }
 
-        public class RLockedMessageList(SemaphoreSlim lockSlim, List<Message> messages) : IReadOnlyList<Message>, IDisposable
+        public class RLockedMessageList(SemaphoreSlim lockSlim, List<Message> messages, long firstSequence = 0) : IReadOnlyList<Message>, IDisposable
         {
+            internal long FirstSequence { get; } = firstSequence;
+
             public IEnumerator<Message> GetEnumerator()
             {
                 return messages.GetEnumerator();

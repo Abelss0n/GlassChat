@@ -26,8 +26,6 @@
     });
 
     onMount(() => {
-        console.log('the component has mounted');
-
         // Populate the stylesheet with gfd data
         addGfdStylesheet('/files/gfdata.gfd', '/files/fonticon_ps5.tex');
 
@@ -66,7 +64,7 @@
 
         {#if data?.hasWarning }
             <section id="warnings">
-                <Alert content={data.content} color="warning" dismissible={true}/>
+                <Alert color="warning" dismissible={true}>{data.content}</Alert>
             </section>
         {/if}
 

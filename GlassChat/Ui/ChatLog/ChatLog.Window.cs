@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
 using GlassChat.Code;
@@ -28,7 +27,6 @@ public partial class ChatLog : Window, IChatWindow
     public readonly InputHandler InputHandler;
 
     public bool TellSpecial;
-    private readonly Stopwatch LastResize = new();
     private (nint Font, float Size, string Pattern, string Separator, string Am, string Pm) TimestampMetrics;
     private float TimestampWidth;
 
@@ -116,15 +114,21 @@ public partial class ChatLog : Window, IChatWindow
         Plugin.AddonLifecycle.UnregisterListener(AddonEvent.PostUpdate, "ItemDetail", MoveTooltip);
         Plugin.AddonLifecycle.UnregisterListener(AddonEvent.PostUpdate, "ActionDetail", MoveTooltip);
 
-        Plugin.ClientState.Logout -= Logout;
         Plugin.ClientState.Login -= Login;
+        Plugin.ClientState.Logout -= Logout;
         Plugin.Commands.Register("/glasschat").Execute -= ToggleChat;
         Plugin.Commands.Register("/glasschatclear").Execute -= ClearLog;
     }
 
     private void Logout(int _, int __)
     {
-        Plugin.MessageManager.ClearAllTabs();
+        TextSelection.Clear();
+        PreviousChannel = [];
+        TellSpecial = false;
+        PreviewCount = 0;
+        Array.Clear(PreviewMessages);
+        HasNotice = false;
+        NoticeAfter = DateTimeOffset.MaxValue;
     }
 
     private void Login()
@@ -432,18 +436,8 @@ public partial class ChatLog : Window, IChatWindow
         // Position change has applied, so we set it to null again
         Position = null;
 
-        var currentSize = ImGui.GetWindowSize();
-
-        // Message heights are cached and reset after a resize so the text
-        // re-wraps. Wrapping only depends on the width, so a height-only
-        // change (collapsing, expanding, the collapsed preview) keeps them;
-        // resetting there made the log re-flow right after expanding.
-        var resized = LastWindowSize.X != currentSize.X;
-        LastWindowSize = currentSize;
+        LastWindowSize = ImGui.GetWindowSize();
         LastWindowPos = ImGui.GetWindowPos();
-
-        if (resized)
-            LastResize.Restart();
 
         LastViewport = ImGui.GetWindowViewport().Handle;
         WasDocked = ImGui.IsWindowDocked();
@@ -577,54 +571,40 @@ public partial class ChatLog : Window, IChatWindow
     {
         Chunk[] channelNameChunks;
         // Check the temp channel before others
-        if (activeTab.CurrentChannel.UseTempChannel)
+        if (activeTab.GetActiveTellTarget() is { } target && target.IsSet())
         {
-            if (activeTab.CurrentChannel.TempTellTarget != null && activeTab.CurrentChannel.TempTellTarget.IsSet())
+            channelNameChunks = GenerateTellTargetName(target);
+        }
+        else if (activeTab.CurrentChannel.UseTempChannel)
+        {
+            string name;
+            if (activeTab.CurrentChannel.TempChannel.IsLinkshell())
             {
-                channelNameChunks = GenerateTellTargetName(activeTab.CurrentChannel.TempTellTarget);
+                var idx = (uint) activeTab.CurrentChannel.TempChannel - (uint) InputChannel.Linkshell1;
+                var lsName = Chat.GetLinkshellName(idx);
+                name = $"LS #{idx + 1}: {lsName}";
+            }
+            else if (activeTab.CurrentChannel.TempChannel.IsCrossLinkshell())
+            {
+                var idx = (uint) activeTab.CurrentChannel.TempChannel - (uint) InputChannel.CrossLinkshell1;
+                var cwlsName = Chat.GetCrossLinkshellName(idx);
+                name = $"CWLS [{idx + 1}]: {cwlsName}";
             }
             else
             {
-                string name;
-                if (activeTab.CurrentChannel.TempChannel.IsLinkshell())
-                {
-                    var idx = (uint) activeTab.CurrentChannel.TempChannel - (uint) InputChannel.Linkshell1;
-                    var lsName = Chat.GetLinkshellName(idx);
-                    name = $"LS #{idx + 1}: {lsName}";
-                }
-                else if (activeTab.CurrentChannel.TempChannel.IsCrossLinkshell())
-                {
-                    var idx = (uint) activeTab.CurrentChannel.TempChannel - (uint) InputChannel.CrossLinkshell1;
-                    var cwlsName = Chat.GetCrossLinkshellName(idx);
-                    name = $"CWLS [{idx + 1}]: {cwlsName}";
-                }
-                else
-                {
-                    name = activeTab.CurrentChannel.TempChannel.ToChatType().Name();
-                }
-
-                channelNameChunks = [new TextChunk(ChunkSource.None, null, name)];
+                name = activeTab.CurrentChannel.TempChannel.ToChatType().Name();
             }
-        }
-        else if (activeTab.CurrentChannel.TellTarget?.IsSet() == true)
-        {
-            channelNameChunks = GenerateTellTargetName(activeTab.CurrentChannel.TellTarget);
+
+            channelNameChunks = [new TextChunk(ChunkSource.None, null, name)];
         }
         else if (activeTab is { Channel: { } channel })
         {
-            if (channel == InputChannel.Tell && activeTab.TellTarget.IsSet())
-            {
-                channelNameChunks = GenerateTellTargetName(activeTab.TellTarget);
-            }
-            else
-            {
-                // We cannot lookup ExtraChat channel names from index over
-                // IPC so we just don't show the name if it's the tabs channel.
-                //
-                // We don't call channel.ToChatType().Name() as it has the
-                // long name as used in the settings window.
-                channelNameChunks = [new TextChunk(ChunkSource.None, null, channel.IsExtraChatLinkshell() ? $"ECLS [{channel.LinkshellIndex() + 1}]" : channel.ToChatType().Name())];
-            }
+            // We cannot lookup ExtraChat channel names from index over
+            // IPC so we just don't show the name if it's the tabs channel.
+            //
+            // We don't call channel.ToChatType().Name() as it has the
+            // long name as used in the settings window.
+            channelNameChunks = [new TextChunk(ChunkSource.None, null, channel.IsExtraChatLinkshell() ? $"ECLS [{channel.LinkshellIndex() + 1}]" : channel.ToChatType().Name())];
         }
         else if (Plugin.ExtraChat.ChannelOverride is var (overrideName, _))
         {
@@ -695,22 +675,26 @@ public partial class ChatLog : Window, IChatWindow
         CurrentHideState = HideState.User;
     }
 
-    public void DrawMessageLog(Tab tab, PayloadHandler handler, float childHeight, bool switchedTab)
+    public void DrawMessageLog(Tab tab, PayloadHandler handler, float childHeight, bool switchedTab, bool popout = false)
     {
         using var child = ImRaii.Child("##glasschat-messages", new Vector2(-1, childHeight));
         if (!child.Success)
             return;
 
+        // Measure the child before entering the timestamp table. This includes
+        // the space taken by a sidebar, window padding and the scrollbar.
+        var width = ImGui.GetContentRegionAvail().X;
+        var layout = popout ? tab.PopoutLayout : tab.MainLayout;
         if (tab.DisplayTimestamp && Plugin.Config.PrettierTimestamps)
-            DrawLogTableStyle(tab, handler, switchedTab);
+            DrawLogTableStyle(tab, handler, switchedTab, layout, width);
         else
-            DrawLogNormalStyle(tab, handler, switchedTab);
+            DrawLogNormalStyle(tab, handler, switchedTab, layout, width);
     }
 
-    private void DrawLogNormalStyle(Tab tab, PayloadHandler handler, bool switchedTab)
+    private void DrawLogNormalStyle(Tab tab, PayloadHandler handler, bool switchedTab, MessageLayout layout, float width)
     {
         using (ImRaii.PushStyle(ImGuiStyleVar.ItemSpacing, Vector2.Zero))
-            DrawMessages(tab, handler, false);
+            DrawMessages(tab, handler, layout, width, false);
 
         if (switchedTab || ImGui.GetScrollY() >= ImGui.GetScrollMaxY())
             ImGui.SetScrollHereY(1f);
@@ -718,7 +702,7 @@ public partial class ChatLog : Window, IChatWindow
         handler.Draw();
     }
 
-    private void DrawLogTableStyle(Tab tab, PayloadHandler handler, bool switchedTab)
+    private void DrawLogTableStyle(Tab tab, PayloadHandler handler, bool switchedTab, MessageLayout layout, float width)
     {
         var compact = Plugin.Config.MoreCompactPretty;
         var oldItemSpacing = ImGui.GetStyle().ItemSpacing;
@@ -735,7 +719,7 @@ public partial class ChatLog : Window, IChatWindow
             ImGui.TableSetupColumn("timestamps", ImGuiTableColumnFlags.WidthFixed, timestampWidth);
             ImGui.TableSetupColumn("messages", ImGuiTableColumnFlags.WidthStretch);
 
-            DrawMessages(tab, handler, true, compact, oldCellPadding.Y, timestampWidth);
+            DrawMessages(tab, handler, layout, width, true, compact, oldCellPadding.Y, timestampWidth);
 
             using (ImRaii.PushStyle(ImGuiStyleVar.ItemSpacing, oldItemSpacing))
             using (ImRaii.PushStyle(ImGuiStyleVar.CellPadding, oldCellPadding))
@@ -750,26 +734,20 @@ public partial class ChatLog : Window, IChatWindow
         }
     }
 
-    private void DrawMessages(Tab tab, PayloadHandler handler, bool isTable, bool moreCompact = false, float oldCellPaddingY = 0, float timestampWidth = 0)
+    private void DrawMessages(Tab tab, PayloadHandler handler, MessageLayout layout, float width, bool isTable, bool moreCompact = false, float oldCellPaddingY = 0, float timestampWidth = 0)
     {
         TextSelection.BeginLog(tab);
         try
         {
-            // This may produce ApplicationException which is catched below.
             using var messages = tab.Messages.GetReadOnly(3);
 
-            // Each tab caches its own wrapped heights, including while inactive.
-            var inset = Plugin.Glass.GlassFrameInset;
-            var reset = tab.TimestampColumnWidth != timestampWidth || tab.GlassFrameInset != inset;
-            tab.GlassFrameInset = inset;
-            tab.TimestampColumnWidth = timestampWidth;
-            if (LastResize is { IsRunning: true, Elapsed.TotalSeconds: > 0.25 })
-            {
-                LastResize.Stop();
-                LastResize.Reset();
-                reset = true;
-            }
-
+            var rowPadding = isTable && !moreCompact ? oldCellPaddingY * 2 : 0f;
+            layout.SetRowPadding(rowPadding);
+            var fontSize = ImGui.GetFontSize();
+            var reset = layout.NeedsRemeasure(width, timestampWidth, Plugin.Glass.GlassFrameInset,
+                fontSize, ImGui.GetFrameCount(), Environment.TickCount64);
+            var key = layout.Key;
+            Message? previousRow = null;
             var lastPosY = ImGui.GetCursorPosY();
             var lastTimestamp = string.Empty;
             int? lastMessageHash = null;
@@ -777,23 +755,32 @@ public partial class ChatLog : Window, IChatWindow
 
             var maxLines = Plugin.Config.MaxLinesToRender;
             var startLine = messages.Count > maxLines ? messages.Count - maxLines : 0;
+            // Duplicate runs can span blocks. Preserve their sequential rendering
+            // and avoid accumulating rounding errors with fractional table padding.
+            var collapse = Plugin.Config.CollapseDuplicateMessages;
+            var batch = !collapse && oldCellPaddingY == MathF.Truncate(oldCellPaddingY)
+                        && messages.Count - startLine > MessageLayout.BlockSize;
+            var scroll = ImGui.GetScrollY();
+            var top = scroll - fontSize;
+            var bottom = scroll + ImGui.GetWindowHeight() + fontSize;
+            float? measuringFrom = null;
             for (var i = startLine; i < messages.Count; i++)
             {
                 var message = messages[i];
                 if (reset)
                 {
-                    message.Height[tab.Identifier] = null;
-                    message.IsVisible[tab.Identifier] = false;
+                    message.Height[key] = null;
+                    message.IsVisible[key] = false;
                 }
 
-                if (Plugin.Config.CollapseDuplicateMessages)
+                if (collapse)
                 {
                     var messageHash = message.Hash;
                     var same = lastMessageHash == messageHash;
                     if (same)
                     {
                         sameCount += 1;
-                        message.IsVisible[tab.Identifier] = false;
+                        message.IsVisible[key] = false;
                         if (i != messages.Count - 1)
                             continue;
                     }
@@ -822,28 +809,39 @@ public partial class ChatLog : Window, IChatWindow
                 // Set the height of the previous message. `lastPosY` is set to
                 // the top of the previous message, and the current cursor is at
                 // the top of the current message.
-                if (i > 0)
+                var y = ImGui.GetCursorPosY();
+                if (previousRow is { } prevMessage)
                 {
-                    var prevMessage = messages[i - 1];
-                    prevMessage.Height.TryGetValue(tab.Identifier, out var prevHeight);
-                    if (prevHeight == null || (prevMessage.IsVisible.TryGetValue(tab.Identifier, out var prevVisible) && prevVisible))
+                    prevMessage.Height.TryGetValue(key, out var prevHeight);
+                    if (prevHeight == null || (prevMessage.IsVisible.TryGetValue(key, out var prevVisible) && prevVisible))
                     {
-                        var newHeight = ImGui.GetCursorPosY() - lastPosY;
+                        var newHeight = y - lastPosY - rowPadding;
 
-                        // Remove the padding from the bottom of the previous row and the top of the current row.
-                        if (isTable && !moreCompact)
-                            newHeight -= oldCellPaddingY * 2;
-
-                        if (newHeight != 0)
-                            prevMessage.Height[tab.Identifier] = newHeight;
+                        if (newHeight > 0)
+                            prevMessage.Height[key] = newHeight;
                     }
                 }
-                lastPosY = ImGui.GetCursorPosY();
+                var sequence = messages.FirstSequence + i;
+                if (batch && sequence % MessageLayout.BlockSize == 0)
+                {
+                    var spacer = layout.GetSpacerHeight(sequence, messages.Count - i, y, top, bottom, ref measuringFrom);
+                    if (spacer > 0)
+                    {
+                        if (isTable)
+                            ImGui.TableNextColumn();
+                        ImGui.Dummy(new Vector2(10f, spacer));
+                        previousRow = null;
+                        i += MessageLayout.BlockSize - 1;
+                        continue;
+                    }
+                }
+                previousRow = message;
+                lastPosY = y;
 
                 // message has rendered once
                 // message isn't visible, so render dummy
-                message.Height.TryGetValue(tab.Identifier, out var height);
-                message.IsVisible.TryGetValue(tab.Identifier, out var visible);
+                message.Height.TryGetValue(key, out var height);
+                message.IsVisible.TryGetValue(key, out var visible);
                 if (height != null && !visible)
                 {
                     var beforeDummy = ImGui.GetCursorPos();
@@ -862,7 +860,7 @@ public partial class ChatLog : Window, IChatWindow
                         ImGui.TableSetColumnIndex(0);
 
                     ImGui.SetCursorPos(beforeDummy);
-                    message.IsVisible[tab.Identifier] = nowVisible;
+                    message.IsVisible[key] = nowVisible;
                 }
 
                 if (tab.DisplayTimestamp)
@@ -918,10 +916,10 @@ public partial class ChatLog : Window, IChatWindow
                     InputHandler.ChunkHandler.DrawChunks(message.Content, true, handler, lineWidth);
                 TextSelection.EndMessage();
 
-                message.IsVisible[tab.Identifier] = ImGui.IsItemVisible();
+                message.IsVisible[key] = ImGui.IsItemVisible();
             }
         }
-        catch (ApplicationException)
+        catch (TimeoutException)
         {
             // We couldn't get a reader lock on messages within 3ms, so
             // don't draw anything (and don't log a warning either).

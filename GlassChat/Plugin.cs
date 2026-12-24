@@ -59,6 +59,7 @@ public sealed class Plugin : IDalamudPlugin
 
     public Commands Commands { get; }
     public GameFunctions.GameFunctions Functions { get; }
+    internal readonly BackgroundWork Work = new();
     public MessageManager MessageManager { get; }
     public IpcManager Ipc { get; }
     public ExtraChat ExtraChat { get; }
@@ -147,22 +148,22 @@ public sealed class Plugin : IDalamudPlugin
             Interface.LanguageChanged += LanguageChanged;
 
             if (Config.ShowEmotes)
-                Task.Run(EmoteCache.LoadData);
+                EmoteCache.LoadData();
 
             #if !DEBUG
             // Avoid 300ms hitch when sending first message by preloading the
             // auto-translate cache. Don't do this in debug because it makes
             // profiling difficult.
-            AutoTranslate.PreloadCache();
+            Work.Run(_ => AutoTranslate.PreloadCache());
             #endif
 
             // Automatically start the webserver if requested
             if (Config is { WebinterfaceEnabled: true, WebinterfaceAutoStart: true })
             {
-                Task.Run(() =>
+                Work.Run(_ =>
                 {
-                    ServerCore.Start();
-                    ServerCore.Run();
+                    if (ServerCore.Start())
+                        ServerCore.Run();
                 });
             }
         }
@@ -186,6 +187,12 @@ public sealed class Plugin : IDalamudPlugin
         Framework.Update -= FrameworkUpdate;
         GameFunctions.GameFunctions.SetChatInteractable(true);
 
+        Work.Dispose();
+        MessageManager?.DisposeAsync().GetAwaiter().GetResult();
+        ServerCore?.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        EmoteCache.Dispose();
+        ServerCore.HttpClient.Dispose();
+
         WindowSystem?.RemoveAllWindows();
         ChatLog?.Dispose();
         DbViewer?.Dispose();
@@ -201,12 +208,8 @@ public sealed class Plugin : IDalamudPlugin
         TypingIpc?.Dispose();
         ExtraChat?.Dispose();
         Ipc?.Dispose();
-        MessageManager?.DisposeAsync().AsTask().Wait();
         Functions?.Dispose();
         Commands?.Dispose();
-
-        EmoteCache.Dispose();
-        ServerCore?.DisposeAsync().AsTask().Wait();
     }
 
     private void Draw()

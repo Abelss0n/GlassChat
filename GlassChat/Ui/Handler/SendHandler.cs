@@ -57,7 +57,7 @@ public class SendHandler
 
             if (!trimmed.StartsWith('/'))
             {
-                var target = activeTab.TellTarget.IsSet() ? activeTab.TellTarget : activeTab.CurrentChannel.TempTellTarget ?? activeTab.CurrentChannel.TellTarget;
+                var target = activeTab.GetActiveTellTarget();
                 if (target != null)
                 {
                     // ContentId 0 is a case where we can't directly send messages, so we send a /tell formatted message and let the game handle it
@@ -95,7 +95,7 @@ public class SendHandler
                 if (activeTab.CurrentChannel.UseTempChannel)
                     trimmed = $"{activeTab.CurrentChannel.TempChannel.Prefix()} {trimmed}";
                 else
-                    trimmed = $"{activeTab.CurrentChannel.Channel.Prefix()} {trimmed}";
+                    trimmed = $"{(activeTab.Channel ?? activeTab.CurrentChannel.Channel).Prefix()} {trimmed}";
             }
 
             var bytes = Encoding.UTF8.GetBytes(trimmed);

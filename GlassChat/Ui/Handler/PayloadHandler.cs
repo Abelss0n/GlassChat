@@ -399,7 +399,7 @@ public sealed class PayloadHandler
         try
         {
             // Running XivCommon SendChat instantly, without RunOnTick, leads to a game freeze, for whatever reason
-            Plugin.Framework.RunOnTick(() => value.Invoke(link.CommandId, new SeString(payloads)));
+            Plugin.Framework.RunOnTick(() => value.Invoke(link.CommandId, new SeString(payloads)), cancellationToken: InputHandler.Plugin.Work.Token);
         }
         catch (Exception ex)
         {

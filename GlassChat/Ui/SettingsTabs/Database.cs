@@ -146,25 +146,28 @@ public sealed class Database : ISettingsTab
         if (ImGuiUtil.CtrlShiftButton("Perform maintenance", "Ctrl+Shift: MessageManager.Store.PerformMaintenance()"))
             Plugin.MessageManager.Store.PerformMaintenance();
 
-        if (ImGuiUtil.CtrlShiftButton("Reload messages from database", "Ctrl+Shift: MessageManager.FilterAllTabs()"))
+        if (ImGuiUtil.CtrlShiftButton("Reload messages from database", "Ctrl+Shift: MessageManager.FilterAllTabsAsync()"))
         {
             Plugin.MessageManager.ClearAllTabs();
             Plugin.MessageManager.FilterAllTabsAsync();
         }
 
         if (ImGuiUtil.CtrlShiftButton("Inject 10,000 messages", "Ctrl+Shift: creates 10,000 unique messages (async)"))
-            new Thread(() => InsertMessages(10_000)).Start();
+        {
+            var receiver = Plugin.MessageManager.CurrentContentId;
+            var name = Plugin.PlayerState.CharacterName;
+            var world = Plugin.PlayerState.HomeWorld.ValueNullable?.RowId ?? 0;
+            Plugin.Work.Run(token => InsertMessages(10_000, receiver, name, world, token));
+        }
         ImGui.Spacing();
     }
 
-    private void InsertMessages(int count)
+    private void InsertMessages(int count, ulong receiver, string playerName, uint worldId, CancellationToken token)
     {
         Plugin.Log.Info($"Inserting {count} messages due to user request");
 
         // Generate
         var stopwatch = Stopwatch.StartNew();
-        var playerName = Plugin.PlayerState.CharacterName;
-        var worldId = Plugin.PlayerState.HomeWorld.ValueNullable?.RowId ?? 0;
         var senderSource = new SeStringBuilder()
             .AddText("<")
             .Add(new PlayerPayload(playerName, worldId))
@@ -185,8 +188,8 @@ public sealed class Database : ISettingsTab
             var chatCode = new ChatCode(XivChatType.Say, 0, 0);
             messages.Add(new Message(
                 Guid.NewGuid(),
-                Plugin.MessageManager.CurrentContentId,
-                Plugin.MessageManager.CurrentContentId,
+                receiver,
+                receiver,
                 DateTimeOffset.UtcNow,
                 chatCode,
                 senderChunks,
@@ -204,31 +207,21 @@ public sealed class Database : ISettingsTab
         // Insert
         stopwatch = Stopwatch.StartNew();
         foreach (var message in messages)
+        {
+            token.ThrowIfCancellationRequested();
             Plugin.MessageManager.Store.UpsertMessage(message);
+        }
 
         elapsedTicks = stopwatch.ElapsedTicks;
         stopwatch.Stop();
         Plugin.Log.Info($"Upserted {count} messages in {elapsedTicks} ticks ({elapsedTicks / TimeSpan.TicksPerMillisecond}ms)");
 
-        // Clear tabs during framework frame
         Plugin.Framework.Run(() =>
         {
-            stopwatch = Stopwatch.StartNew();
+            if (token.IsCancellationRequested || receiver != Plugin.MessageManager.CurrentContentId)
+                return;
             Plugin.MessageManager.ClearAllTabs();
-            elapsedTicks = stopwatch.ElapsedTicks;
-            stopwatch.Stop();
-            Plugin.Log.Info($"Cleared {Plugin.Config.Tabs.Count} tabs in {elapsedTicks} ticks ({elapsedTicks / TimeSpan.TicksPerMillisecond}ms)");
-        }).Wait();
-
-        // Fetch and filter during framework frame
-        Plugin.Framework.Run(() =>
-        {
-            stopwatch = Stopwatch.StartNew();
-            // Intentionally synchronous
-            Plugin.MessageManager.FilterAllTabs();
-            elapsedTicks = stopwatch.ElapsedTicks;
-            stopwatch.Stop();
-            Plugin.Log.Info($"Fetched and filtered all tabs in {elapsedTicks} ticks ({elapsedTicks / TimeSpan.TicksPerMillisecond}ms)");
-        }).Wait();
+            Plugin.MessageManager.FilterAllTabsAsync();
+        });
     }
 }

@@ -21,7 +21,7 @@
 <main class="auth">
     <h1>Authcode</h1>
     {#if data?.hasWarning }
-        <Alert content={data.content} color="warning" dismissible={true}/>
+        <Alert color="warning" dismissible={true}>{data.content}</Alert>
     {/if}
     <form action="/auth" method="POST">
         <label><input type="password" name="authcode"></label>

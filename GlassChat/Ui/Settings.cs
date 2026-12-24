@@ -140,15 +140,14 @@ public sealed class SettingsWindow : Window
                           || Math.Abs(Mutable.FontSizeV2 - Plugin.Config.FontSizeV2) > 0.001;
         var italicStateChanged = Mutable.ItalicEnabled != Plugin.Config.ItalicEnabled;
 
-        Plugin.Config.UpdateFrom(Mutable, true);
+        var rebuildFonts = fontChanged || fontSizeChanged || italicStateChanged;
+        Plugin.MessageManager.ApplySettings(Mutable, rebuildFonts || languageChanged);
 
         // save after 60 frames have passed, which should hopefully not
         // commit any changes that cause a crash
         Plugin.DeferredSaveFrames = 60;
-        Plugin.MessageManager.ClearAllTabs();
-        Plugin.MessageManager.FilterAllTabsAsync();
 
-        if (fontChanged || fontSizeChanged || italicStateChanged)
+        if (rebuildFonts)
             Plugin.FontManager.BuildFonts();
 
         if (languageChanged)
@@ -158,7 +157,7 @@ public sealed class SettingsWindow : Window
             GameFunctions.GameFunctions.SetChatInteractable(true);
 
         if (Plugin.Config.ShowEmotes)
-            Task.Run(EmoteCache.LoadData);
+            EmoteCache.LoadData();
 
         Initialise();
     }

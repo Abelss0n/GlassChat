@@ -187,7 +187,7 @@ public sealed unsafe class Chat : IDisposable
                 {
                     Plugin.Log.Error(ex, "Error in chat Activated event");
                 }
-            });
+            }, cancellationToken: Plugin.Work.Token);
         }
 
         string? addIfNotPresent = null;

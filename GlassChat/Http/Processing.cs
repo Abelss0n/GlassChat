@@ -24,6 +24,7 @@ public class Processing
     public async Task<MessageResponse[]> ReadMessageList()
     {
         var tabMessages = await HostContext.Core.Plugin.CurrentTab.Messages.GetCopy();
+        HostContext.Core.Plugin.Work.Token.ThrowIfCancellationRequested();
         return tabMessages.TakeLast(Plugin.Config.WebinterfaceMaxLinesToSend).Select(ReadMessageContent).ToArray();
     }
 
@@ -87,7 +88,7 @@ public class Processing
 
     public async Task<Messages> GetAllMessages()
     {
-        var messages = await WebserverUtil.FrameworkWrapper(ReadMessageList);
+        var messages = await WebserverUtil.FrameworkWrapper(ReadMessageList, HostContext.Core.Plugin.Work.Token);
         return new Messages(messages);
     }
 

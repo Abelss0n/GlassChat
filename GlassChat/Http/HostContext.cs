@@ -7,15 +7,35 @@ public class HostContext
 {
     public readonly ServerCore Core;
 
-    public bool IsActive;
-    public bool IsStopping;
+    public volatile bool IsActive;
+    public volatile bool IsStopping;
 
     // Initialized at webserver start
     public WebserverLite Host = null!;
     public Processing Processing = null!;
     public RouteController RouteController = null!;
 
-    public readonly List<SSEConnection> EventConnections = [];
+    // Publish immutable snapshots so broadcasts can safely span awaits.
+    private readonly object ClientsLock = new();
+    private volatile SSEConnection[] Clients = [];
+    public IReadOnlyList<SSEConnection> EventConnections => Clients;
+
+    public bool Register(SSEConnection client)
+    {
+        lock (ClientsLock)
+        {
+            if (!IsActive)
+                return false;
+            Clients = [.. Clients, client];
+            return true;
+        }
+    }
+
+    public void Remove(SSEConnection client)
+    {
+        lock (ClientsLock)
+            Clients = Clients.Where(item => item != client).ToArray();
+    }
 
     public readonly CancellationTokenSource TokenSource = new();
     public readonly string StaticDir = Path.Combine(Plugin.Interface.AssemblyLocation.DirectoryName!, "Frontend/");
@@ -85,11 +105,13 @@ public class HostContext
             // Save our session tokens
             Core.Plugin.SaveConfig();
 
-            // We get a copy, so that the original can be cleaned up successfully
-            foreach (var eventServer in EventConnections.ToArray())
-                await eventServer.DisposeAsync();
-
-            EventConnections.Clear();
+            SSEConnection[] stopping;
+            lock (ClientsLock)
+            {
+                stopping = Clients;
+                Clients = [];
+            }
+            await Task.WhenAll(stopping.Select(client => client.DisposeAsync().AsTask())).ConfigureAwait(false);
             Host.Dispose();
             RouteController.Dispose();
             IsStopping = false;
@@ -105,7 +127,8 @@ public class HostContext
 
     public async ValueTask DisposeAsync()
     {
-        await Stop();
+        await Stop().ConfigureAwait(false);
+        TokenSource.Dispose();
     }
 
     #region GeneralHandlers

@@ -25,6 +25,11 @@ public class MessageManager : IAsyncDisposable
     public MessageStore Store { get; }
 
     private Dictionary<ChatType, NameFormatting> Formats { get; } = [];
+    private readonly object SessionLock = new();
+    private int Session;
+    private bool BetweenCharacters;
+    private bool WaitingForReceiver;
+    private int FilterVersion;
     private ulong LastContentId { get; set; }
 
     // Messages go into the PendingSync queue first, which will be consumed one
@@ -35,9 +40,8 @@ public class MessageManager : IAsyncDisposable
     // be consumed in a separate thread and perform more processing (emotes,
     // URLs) as well as inserting the message into the database.
     private Queue<PendingMessage> PendingSync { get; } = [];
-    private ConcurrentQueue<PendingMessage> PendingAsync { get; } = [];
+    private readonly BlockingCollection<PendingMessage> PendingAsync = new();
     private readonly Thread PendingMessageThread;
-    private readonly CancellationTokenSource PendingThreadCancellationToken = new();
 
     private Hook<RaptureLogModule.Delegates.AddMsgSourceEntry>? ContentIdResolverHook { get; init; }
 
@@ -45,6 +49,8 @@ public class MessageManager : IAsyncDisposable
     {
         get
         {
+            if (BetweenCharacters)
+                return 0;
             var contentId = Plugin.PlayerState.ContentId;
             return contentId == 0 ? LastContentId : contentId;
         }
@@ -54,60 +60,46 @@ public class MessageManager : IAsyncDisposable
     {
         Plugin = plugin;
 
+        Store = new MessageStore(DatabasePath(), Dalamud.Utility.Util.IsWine());
+        PendingMessageThread = new Thread(ProcessPendingMessages);
         try
         {
-            Store = new MessageStore(plugin, DatabasePath());
+            ContentIdResolverHook = Plugin.GameInteropProvider.HookFromAddress<RaptureLogModule.Delegates.AddMsgSourceEntry>(RaptureLogModule.MemberFunctionPointers.AddMsgSourceEntry, ContentIdResolver);
+            ContentIdResolverHook.Enable();
+            Plugin.ChatGui.ChatMessageUnhandled += ChatMessage;
+            Plugin.Framework.Update += OnFrameworkUpdate;
+            Plugin.ClientState.Login += Login;
+            Plugin.ClientState.Logout += Logout;
+            PendingMessageThread.Start();
         }
-        catch(Exception ex)
+        catch
         {
-            // migration failed, so we create a new database
-            if (Plugin.Config.MigrationStatus == MigrationStatus.Failed)
-            {
-                Plugin.Log.Warning("Migration failed, attempting fresh database");
-                Store = new MessageStore(plugin, DatabasePath());
-
-                Plugin.Config.MigrationStatus = MigrationStatus.Finished;
-                Plugin.SaveConfig();
-            }
-            else
-            {
-                // Something else went wrong, rethrow
-                Plugin.Log.Error(ex, "Failed to open database");
-                throw;
-            }
+            Unsubscribe();
+            PendingAsync.Dispose();
+            Store.Dispose();
+            throw;
         }
-
-        PendingMessageThread = new Thread(() => ProcessPendingMessages(PendingThreadCancellationToken.Token));
-        PendingMessageThread.Start();
-
-        ContentIdResolverHook = Plugin.GameInteropProvider.HookFromAddress<RaptureLogModule.Delegates.AddMsgSourceEntry>(RaptureLogModule.MemberFunctionPointers.AddMsgSourceEntry, ContentIdResolver);
-        ContentIdResolverHook.Enable();
-
-        Plugin.ChatGui.ChatMessageUnhandled += ChatMessage;
-        Plugin.Framework.Update += OnFrameworkUpdate;
-        Plugin.ClientState.Logout += Logout;
     }
 
-    public async ValueTask DisposeAsync()
+    private void Unsubscribe()
     {
-        ContentIdResolverHook?.Dispose();
+        Plugin.ClientState.Login -= Login;
         Plugin.ClientState.Logout -= Logout;
         Plugin.Framework.Update -= OnFrameworkUpdate;
         Plugin.ChatGui.ChatMessageUnhandled -= ChatMessage;
+        ContentIdResolverHook?.Dispose();
+    }
 
-        await PendingThreadCancellationToken.CancelAsync();
-        var timeout = 10_000; // 10s
-        while (timeout > 0)
-        {
-            if (!PendingMessageThread.IsAlive)
-                break;
-
-            timeout -= 100;
-            await Task.Delay(100);
-            Plugin.Log.Debug("Sleeping because PendingMessageThread thread still alive");
-        }
-
+    public ValueTask DisposeAsync()
+    {
+        Unsubscribe();
+        FlushPending();
+        // Wake an idle worker and drain all queued writes before closing SQLite.
+        PendingAsync.CompleteAdding();
+        PendingMessageThread.Join();
+        PendingAsync.Dispose();
         Store.Dispose();
+        return ValueTask.CompletedTask;
     }
 
     public static string DatabasePath()
@@ -115,68 +107,124 @@ public class MessageManager : IAsyncDisposable
         return Path.Join(Plugin.Interface.ConfigDirectory.FullName, "chat-sqlite.db");
     }
 
+    private void Login()
+    {
+        FlushPending();
+        BetweenCharacters = false;
+        LastContentId = Plugin.PlayerState.ContentId;
+    }
+
     private void Logout(int _, int __)
     {
-        LastContentId = 0;
+        // Finish persisting the old character's messages without displaying them
+        // in the next session, even if the database worker is still catching up.
+        lock (SessionLock)
+        {
+            FlushPending();
+            Session++;
+            BetweenCharacters = true;
+            WaitingForReceiver = false;
+            LastContentId = 0;
+            LastMessage = default;
+            ClearAllTabs();
+            foreach (var tab in Plugin.Config.Tabs)
+            {
+                tab.Unread = 0;
+                tab.CurrentChannel = new UsedChannel();
+            }
+            Plugin.ServerCore.ClearSession();
+        }
     }
 
     private void OnFrameworkUpdate(IFramework framework)
     {
-        var contentId = Plugin.PlayerState.ContentId;
+        var contentId = CurrentContentId;
         if (contentId != 0)
+        {
             LastContentId = contentId;
+            if (WaitingForReceiver)
+                FilterAllTabsAsync();
+        }
 
-        // Drain the PendingSync queue into the PendingAsync queue.
-        while (PendingSync.TryDequeue(out var pending))
-            PendingAsync.Enqueue(pending);
+        FlushPending();
     }
 
-    private void ProcessPendingMessages(CancellationToken token)
+    private void FlushPending()
     {
-        while (!token.IsCancellationRequested)
+        while (PendingSync.TryDequeue(out var pending))
         {
-            if (PendingAsync.TryDequeue(out var pendingMessage))
+            if (pending.Receiver == 0 && pending.Session == Session)
+                pending.Receiver = LastContentId;
+            PendingAsync.Add(pending);
+        }
+    }
+
+    private void ProcessPendingMessages()
+    {
+        foreach (var pending in PendingAsync.GetConsumingEnumerable())
+        {
+            try
             {
-                try
-                {
-                    ProcessMessage(pendingMessage);
-                }
-                catch (Exception ex)
-                {
-                    Plugin.Log.Error(ex, "Error processing pending message");
-                }
+                ProcessMessage(pending);
             }
-            else
+            catch (Exception ex)
             {
-                Thread.Sleep(1);
+                Plugin.Log.Error(ex, "Error processing pending message");
             }
         }
     }
 
     public void ClearAllTabs()
     {
-        foreach (var tab in Plugin.Config.Tabs)
-            tab.Clear();
+        lock (SessionLock)
+        {
+            Interlocked.Increment(ref FilterVersion);
+            foreach (var tab in Plugin.Config.Tabs)
+                tab.Clear();
+        }
     }
 
-    public void FilterAllTabs()
+    public void ApplySettings(Configuration settings, bool layoutChanged)
+    {
+        lock (SessionLock)
+        {
+            var reload = Plugin.Config.ApplySettings(settings, layoutChanged);
+            if (reload.Count != 0)
+                FilterTabsAsync(reload);
+        }
+    }
+
+    private void FilterTabs(List<Tab> tabs, ulong receiver, int version, CancellationToken token)
     {
         DateTimeOffset? since = null;
         if (!Plugin.Config.FilterIncludePreviousSessions)
             since = Plugin.GameStarted;
 
-        using var messages = Store.GetMostRecentMessages(CurrentContentId, since);
+        using var messages = Store.GetMostRecentMessages(receiver, since);
 
         // We store the pending messages to be added to the chat log in a
         // temporary list, and apply them all at once after filtering.
-        var pendingTabs = Plugin.Config.Tabs.Select(tab => (tab, new List<Message>())).ToList();
+        var pendingTabs = tabs.Select(tab => (tab, new List<Message>())).ToList();
         foreach (var message in messages)
-            foreach (var (_, pendingMessages) in pendingTabs.Where(ptab => ptab.Item1.Matches(message)))
-                pendingMessages.Add(message);
+        {
+            if (token.IsCancellationRequested || version != Volatile.Read(ref FilterVersion))
+                return;
+            foreach (var (tab, matches) in pendingTabs)
+                if (tab.Matches(message))
+                    matches.Add(message);
+        }
 
-        // Apply the messages to the chat log in one go.
-        foreach (var (tab, pendingMessages) in pendingTabs)
-            tab.Messages.AddSortPrune(pendingMessages, MessageDisplayLimit);
+        lock (SessionLock)
+        {
+            if (token.IsCancellationRequested || version != FilterVersion)
+                return;
+            foreach (var (tab, pendingMessages) in pendingTabs)
+            {
+                // A subsequent settings save can replace just this tab's history.
+                if (Plugin.Config.Tabs.Any(current => current.Messages == tab.Messages))
+                    tab.Messages.AddSortPrune(pendingMessages, MessageDisplayLimit);
+            }
+        }
 
         if (!messages.DidError) return;
 
@@ -186,8 +234,10 @@ public class MessageManager : IAsyncDisposable
         // again.
         var failedIds = messages.FailedMessageIds();
         Plugin.Log.Info($"Marking {failedIds.Count} messages as deleted due to parse failures");
-        foreach (var msgId in messages.FailedMessageIds())
+        foreach (var msgId in failedIds)
         {
+            if (token.IsCancellationRequested || version != Volatile.Read(ref FilterVersion))
+                return;
             Plugin.Log.Debug($"Marking message '{msgId}' as deleted due to parse failure");
             Store.DeleteMessage(msgId);
         }
@@ -195,19 +245,33 @@ public class MessageManager : IAsyncDisposable
 
     public void FilterAllTabsAsync()
     {
-        Task.Run(() =>
+        Interlocked.Increment(ref FilterVersion);
+        FilterTabsAsync(Plugin.Config.Tabs.ToList());
+    }
+
+    // Capture the destination tabs before scheduling. Partial reloads must not
+    // cancel history still loading into other tabs. Replaced lists are detached.
+    private void FilterTabsAsync(List<Tab> tabs)
+    {
+        var receiver = CurrentContentId;
+        WaitingForReceiver = receiver == 0;
+        if (WaitingForReceiver)
+            return;
+
+        var version = Volatile.Read(ref FilterVersion);
+        Plugin.Work.Run(token =>
         {
             var stopwatch = Stopwatch.StartNew();
             try
             {
-                FilterAllTabs();
+                FilterTabs(tabs, receiver, version, token);
             }
             catch (Exception ex)
             {
-                Plugin.Log.Error(ex, "Error in FilterAllTabs");
+                Plugin.Log.Error(ex, "Error in FilterTabs");
             }
 
-            Plugin.Log.Debug($"FilterAllTabs took {stopwatch.ElapsedMilliseconds}ms");
+            Plugin.Log.Debug($"FilterTabs took {stopwatch.ElapsedMilliseconds}ms");
         });
     }
 
@@ -218,6 +282,8 @@ public class MessageManager : IAsyncDisposable
 
         var pendingMessage = new PendingMessage
         {
+            Receiver = CurrentContentId,
+            Session = this.Session,
             ContentId = 0,
             AccountId = 0,
             LogKind = message.LogKind,
@@ -274,25 +340,31 @@ public class MessageManager : IAsyncDisposable
         }
 
         var contentChunks = ChunkUtil.ToChunks(pendingMessage.Content, ChunkSource.Content, chatCode.Type).ToList();
-        var message = new Message(CurrentContentId, pendingMessage.ContentId, pendingMessage.AccountId, chatCode, senderChunks, contentChunks, pendingMessage.Sender, pendingMessage.Content);
+        var message = new Message(pendingMessage.Receiver, pendingMessage.ContentId, pendingMessage.AccountId, chatCode, senderChunks, contentChunks, pendingMessage.Sender, pendingMessage.Content);
 
         var isBattle = message.Code.IsBattle();
         var isCraftOrGather = message.Code.IsCraftOrGather();
         if ((!isBattle && !isCraftOrGather) || (isBattle && Plugin.Config.DatabaseBattleMessages) || (isCraftOrGather && Plugin.Config.DatabaseGatherCraftMessages))
             Store.UpsertMessage(message);
 
-        var currentTabId = Plugin.CurrentTab.Identifier;
-        var currentMatches = Plugin.CurrentTab.Matches(message);
-        foreach (var tab in Plugin.Config.Tabs)
+        lock (SessionLock)
         {
-            var unread = !(tab.UnreadMode == UnreadMode.Unseen && Plugin.CurrentTab != tab && currentMatches);
+            if (pendingMessage.Session != Session || PendingAsync.IsAddingCompleted)
+                return;
 
-            if (tab.Matches(message))
+            var currentTabId = Plugin.CurrentTab.Identifier;
+            var currentMatches = Plugin.CurrentTab.Matches(message);
+            foreach (var tab in Plugin.Config.Tabs)
             {
-                tab.AddMessage(message, unread);
+                var unread = !(tab.UnreadMode == UnreadMode.Unseen && Plugin.CurrentTab != tab && currentMatches);
 
-                if (tab.Identifier == currentTabId)
-                    Plugin.ServerCore.SendNewMessage(message);
+                if (tab.Matches(message))
+                {
+                    tab.AddMessage(message, unread);
+
+                    if (tab.Identifier == currentTabId)
+                        Plugin.ServerCore.SendNewMessage(message);
+                }
             }
         }
     }
@@ -359,6 +431,8 @@ public class MessageManager : IAsyncDisposable
 
     private class PendingMessage
     {
+        public ulong Receiver;
+        public int Session;
         public ulong ContentId; // 0 if unknown
         public ulong AccountId; // 0 if unknown
         public XivChatType LogKind;

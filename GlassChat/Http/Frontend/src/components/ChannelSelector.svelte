@@ -10,7 +10,6 @@
         let element = (event.currentTarget as HTMLSelectElement);
         let requestedChannel = element.value;
 
-        console.log(element.value)
         element.value = '0';
 
         const rawResponse = await fetch('/channel', {

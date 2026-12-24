@@ -122,7 +122,7 @@ public static partial class ChatTwoImport
             GameFunctions.GameFunctions.SetChatInteractable(true);
 
         if (config.ShowEmotes)
-            Task.Run(EmoteCache.LoadData);
+            EmoteCache.LoadData();
     }
 
     /// <summary>

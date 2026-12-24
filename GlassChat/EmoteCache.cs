@@ -2,6 +2,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using GlassChat.Http;
+using GlassChat.Util;
 using Dalamud.Interface.Textures;
 using Dalamud.Interface.Textures.TextureWraps;
 using Dalamud.Utility;
@@ -47,52 +48,73 @@ public static class EmoteCache
     }
 
     // All of this data is uninitalized while State is not `LoadingState.Done`
-    public static LoadingState State = LoadingState.Unloaded;
+    public static volatile LoadingState State = LoadingState.Unloaded;
 
-    private static readonly Dictionary<string, Emote> Cache = new();
+    private static Dictionary<string, Emote> Cache = new();
     private static readonly Dictionary<string, EmoteBase> EmoteImages = new();
 
     public static string[] SortedCodeArray = [];
 
-    public static async Task LoadData()
+    private static readonly BackgroundWork Loads = new();
+    private static bool Closed;
+
+    public static void LoadData()
     {
-        if (State is not LoadingState.Unloaded)
-            return;
-
-        State = LoadingState.Loading;
-        try
+        lock (EmoteImages)
         {
-            var global = await ServerCore.HttpClient.GetAsync(GlobalEmotes);
-            var globalList = await global.Content.ReadAsStringAsync();
+            if (Closed || State != LoadingState.Unloaded)
+                return;
 
-            foreach (var emote in JsonSerializer.Deserialize<Emote[]>(globalList)!)
-                if (!NotWorking.Contains(emote.Code))
-                    Cache.TryAdd(emote.Code, emote);
-
-            var jsonString = await File.ReadAllTextAsync(Path.Combine(Plugin.Interface.AssemblyLocation.Directory!.FullName, "SharedEmoteList.json"));
-            Plugin.Log.Information(jsonString);
-            foreach (var emote in JsonSerializer.Deserialize<Emote[]>(jsonString)!)
-                if (!NotWorking.Contains(emote.Code))
-                    Cache.TryAdd(emote.Code, emote);
-
-            SortedCodeArray = Cache.Keys.Order().ToArray();
-            State = LoadingState.Done;
+            State = LoadingState.Loading;
+            Loads.Run(LoadCatalog);
         }
-        catch (Exception ex)
+    }
+
+    private static async Task LoadCatalog(CancellationToken token)
+    {
+        for (var attempt = 1; attempt <= 3; attempt++)
         {
-            Plugin.Log.Error(ex, "BetterTTV cache wasn't initialized");
+            try
+            {
+                var global = await ServerCore.HttpClient.GetStringAsync(GlobalEmotes, token);
+                var local = await File.ReadAllTextAsync(Path.Combine(Plugin.Interface.AssemblyLocation.Directory!.FullName, "SharedEmoteList.json"), token);
+                var catalog = new Dictionary<string, Emote>();
+                foreach (var json in new[] { global, local })
+                    foreach (var emote in JsonSerializer.Deserialize<Emote[]>(json) ?? throw new JsonException())
+                        if (!NotWorking.Contains(emote.Code))
+                            catalog.TryAdd(emote.Code, emote);
+
+                SortedCodeArray = catalog.Keys.Order().ToArray();
+                Cache = catalog;
+                State = LoadingState.Done;
+                return;
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+            catch (Exception ex)
+            {
+                Plugin.Log.Warning(ex, $"Emote catalogue load failed (attempt {attempt}/3)");
+                if (attempt < 3)
+                    await Task.Delay(TimeSpan.FromSeconds(attempt * 5), token);
+            }
         }
+
+        // Saving settings can retry after a longer outage.
+        State = LoadingState.Unloaded;
     }
 
     public static void Dispose()
     {
+        lock (EmoteImages)
+            Closed = true;
+        Loads.Dispose();
         foreach (var emote in EmoteImages.Values)
             emote.InnerDispose();
+        EmoteImages.Clear();
     }
 
     public static bool Exists(string code)
     {
-        return State is LoadingState.Done && SortedCodeArray.Contains(code);
+        return State is LoadingState.Done && Cache.ContainsKey(code);
     }
 
     public static EmoteBase? GetEmote(string code)
@@ -103,34 +125,24 @@ public static class EmoteCache
         if (!Cache.TryGetValue(code, out var emoteDetail))
             return null;
 
-        if (EmoteImages.TryGetValue(emoteDetail.Id, out var emote))
+        lock (EmoteImages)
+        {
+            if (Closed)
+                return null;
+            if (EmoteImages.TryGetValue(emoteDetail.Id, out var emote))
+                return emote;
+
+            emote = emoteDetail.ImageType == "gif" ? new ImGuiGif() : new ImGuiEmote();
+            EmoteImages.Add(emoteDetail.Id, emote);
+            Loads.Run(token => emote.Load(emoteDetail, token));
             return emote;
-
-        try
-        {
-            if (emoteDetail.ImageType == "gif")
-            {
-                var animatedEmote = new ImGuiGif().Prepare(emoteDetail);
-                EmoteImages.Add(emoteDetail.Id, animatedEmote);
-                return animatedEmote;
-            }
-
-            var staticEmote = new ImGuiEmote().Prepare(emoteDetail);
-            EmoteImages.Add(emoteDetail.Id, staticEmote);
-
-            return staticEmote;
-        }
-        catch
-        {
-            Plugin.Log.Error("Failed to convert");
-            return null;
         }
     }
 
     public abstract class EmoteBase
     {
-        public bool Failed;
-        public bool IsLoaded;
+        public volatile bool Failed;
+        public volatile bool IsLoaded;
 
         public byte[] RawData = [];
 
@@ -141,7 +153,9 @@ public static class EmoteCache
             ImGui.Image(Texture!.Handle, size);
         }
 
-        public async Task<byte[]> LoadAsync(Emote emote)
+        public abstract Task Load(Emote emote, CancellationToken token);
+
+        protected async Task<byte[]> LoadAsync(Emote emote, CancellationToken token)
         {
             var dir = Path.Join(Plugin.Interface.ConfigDirectory.FullName, "EmoteCacheV1");
             Directory.CreateDirectory(dir);
@@ -149,12 +163,11 @@ public static class EmoteCache
             var filePath = Path.Join(dir, $"{emote.Id}.{emote.ImageType}");
             if (File.Exists(filePath))
             {
-                RawData = await File.ReadAllBytesAsync(filePath);
+                RawData = await File.ReadAllBytesAsync(filePath, token);
             }
             else
             {
-                var content = await ServerCore.HttpClient.GetAsync(EmotePath.Format(emote.Id));
-                RawData = await content.Content.ReadAsByteArrayAsync();
+                RawData = await ServerCore.HttpClient.GetByteArrayAsync(EmotePath.Format(emote.Id), token);
 
                 await using var stream = new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.Read);
                 stream.Write(RawData, 0, RawData.Length);
@@ -168,23 +181,18 @@ public static class EmoteCache
 
     public sealed class ImGuiEmote : EmoteBase
     {
-        public ImGuiEmote Prepare(Emote emote)
-        {
-            Task.Run(() => Load(emote));
-            return this;
-        }
-
-        private async void Load(Emote emote)
+        public override async Task Load(Emote emote, CancellationToken token)
         {
             try
             {
-                var image = await LoadAsync(emote);
+                var image = await LoadAsync(emote, token);
                 if (image.Length <= 0)
                     return;
 
-                Texture = await Plugin.TextureProvider.CreateFromImageAsync(image);
+                Texture = await Plugin.TextureProvider.CreateFromImageAsync(image, cancellationToken: token);
                 IsLoaded = true;
             }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch (Exception ex)
             {
                 Failed = true;
@@ -238,17 +246,12 @@ public static class EmoteCache
             Frames.Clear();
         }
 
-        public ImGuiGif Prepare(Emote emote)
+        public override async Task Load(Emote emote, CancellationToken token)
         {
-            Task.Run(() => Load(emote));
-            return this;
-        }
-
-        private async void Load(Emote emote)
-        {
+            var frames = new List<(IDalamudTextureWrap Tex, float Delay)>();
             try
             {
-                var image = await LoadAsync(emote);
+                var image = await LoadAsync(emote, token);
                 if (image.Length <= 0)
                     return;
 
@@ -257,9 +260,9 @@ public static class EmoteCache
                 if (img.Frames.Count == 0)
                     return;
 
-                var frames = new List<(IDalamudTextureWrap Tex, float Delay)>();
                 foreach (var frame in img.Frames)
                 {
+                    token.ThrowIfCancellationRequested();
                     var delay = frame.Metadata.GetGifMetadata().FrameDelay / 100f;
 
                     // Follows the same pattern as browsers, anything under 0.02s delay will be rounded up to 0.1s
@@ -268,7 +271,7 @@ public static class EmoteCache
 
                     var buffer = new byte[4 * frame.Width * frame.Height];
                     frame.CopyPixelDataTo(buffer);
-                    var tex = await Plugin.TextureProvider.CreateFromRawAsync(RawImageSpecification.Rgba32(frame.Width, frame.Height), buffer);
+                    var tex = await Plugin.TextureProvider.CreateFromRawAsync(RawImageSpecification.Rgba32(frame.Width, frame.Height), buffer, cancellationToken: token);
                     frames.Add((tex, delay));
                 }
 
@@ -278,7 +281,13 @@ public static class EmoteCache
             catch (Exception ex)
             {
                 Failed = true;
-                Plugin.Log.Error(ex, $"Unable to load {emote.Code} with id {emote.Id}");
+                if (!token.IsCancellationRequested)
+                    Plugin.Log.Error(ex, $"Unable to load {emote.Code} with id {emote.Id}");
+            }
+            finally
+            {
+                if (!IsLoaded)
+                    frames.ForEach(frame => frame.Tex.Dispose());
             }
         }
     }

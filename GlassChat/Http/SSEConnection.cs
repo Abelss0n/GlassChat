@@ -6,10 +6,10 @@ namespace GlassChat.Http;
 
 public class SSEConnection
 {
-    private bool Stopping;
+    private volatile bool Stopping;
     private readonly CancellationToken Token;
 
-    public bool Done;
+    public volatile bool Done;
     public readonly ConcurrentQueue<BaseEvent> OutboundQueue = new();
 
     public SSEConnection(CancellationToken token)
@@ -53,14 +53,16 @@ public class SSEConnection
         }
         finally
         {
-            // "No Content" (204) didn't work for Firefox, so manually closing the connection on client side
-            await ctx.Response.SendChunk(new CloseEvent().Build(), true, Token);
-
-            // Manually confirm that we have finished our connection, even if the final response failed
-            // This can happen if the client disconnects before the server does
-            ctx.Response.ResponseSent = true;
-
-            Done = true;
+            try
+            {
+                // Firefox needs a close event to prevent automatic reconnect.
+                await ctx.Response.SendChunk(new CloseEvent().Build(), true, Token);
+            }
+            finally
+            {
+                Done = true;
+                ctx.Response.ResponseSent = true;
+            }
         }
     }
 
@@ -75,7 +77,7 @@ public class SSEConnection
                 break;
 
             timeout -= 100;
-            await Task.Delay(100);
+            await Task.Delay(100).ConfigureAwait(false);
             Plugin.Log.Debug("Sleeping because EventServer still alive");
         }
     }

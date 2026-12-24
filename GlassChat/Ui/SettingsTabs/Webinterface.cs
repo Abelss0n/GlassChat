@@ -76,7 +76,7 @@ public sealed class Webinterface(Plugin plugin, Configuration mutable) : ISettin
             {
                 if (ImGui.Button(Language.Webinterface_Button_Start))
                 {
-                    Task.Run(() =>
+                    Plugin.Work.Run(_ =>
                     {
                         var ok = Plugin.ServerCore.Start();
                         if (ok)
@@ -98,7 +98,7 @@ public sealed class Webinterface(Plugin plugin, Configuration mutable) : ISettin
             {
                 if (ImGui.Button(Language.Webinterface_Button_Stop))
                 {
-                    Task.Run(async () =>
+                    Plugin.Work.Run(async _ =>
                     {
                         var ok = await Plugin.ServerCore.Stop();
                         if (ok)

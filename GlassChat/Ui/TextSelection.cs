@@ -339,7 +339,7 @@ public static class TextSelection
                     result.Append(Encoding.UTF8.GetString(bytes, from, to - from));
             }
         }
-        catch (ApplicationException)
+        catch (TimeoutException)
         {
             // Couldn't get the message lock; nothing copied this time.
         }

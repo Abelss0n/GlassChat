@@ -138,7 +138,7 @@ public class Popout : Window, IChatWindow
             ? Plugin.ChatLog.GetRemainingHeightForMessageLog(false)
             : ImGui.GetContentRegionAvail().Y;
 
-        Plugin.ChatLog.DrawMessageLog(Tab, InputHandler.PayloadHandler, remainingHeight, false);
+        Plugin.ChatLog.DrawMessageLog(Tab, InputHandler.PayloadHandler, remainingHeight, false, popout: true);
         TextSelection.HandleCopy(Tab);
 
         if (!Tab.SupportsInput)
