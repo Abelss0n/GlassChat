@@ -9,17 +9,30 @@ public sealed partial class GlassHost
 {
     // Private keys keep saved Glasswork names independent of the display names.
     private sealed record JewelTheme(string Key, string Name, uint Background, uint Tint, uint Fill,
-        uint Accent, uint Selected, bool Mosaic = false, bool Prismatic = false);
+        uint Accent, uint Selected, bool Mosaic = false, bool Prismatic = false, Scene? Artwork = null);
+
+    private sealed record Scene(string Name, Vector2 Anchor, uint Glow, uint Rim, uint Highlight,
+        float Opacity = 0.58f, float CornerExtent = 1f, bool Eclipse = false)
+    {
+        public readonly string Background = $"GlassChat.{Name}.png";
+        public readonly string Corner = $"GlassChat.{Name}Corner.png";
+    }
 
     private static readonly JewelTheme[] JewelThemes =
     [
+        new("glasschat.stained", "Stained", 0x0B0A20, 0x181735, 0x40305D, 0xBA83FF, 0x66259D, Mosaic: true),
+        new("glasschat.diamond", "Diamond", 0x151D30, 0x283656, 0x526481, 0xF0F8FF, 0x627594, Prismatic: true),
         new("glasschat.amethyst", "Amethyst", 0x190C28, 0x421961, 0x622F82, 0xCD83FF, 0x882AC2),
         new("glasschat.sapphire", "Sapphire", 0x06112A, 0x102C61, 0x224C8B, 0x55AAFF, 0x1055CD),
         new("glasschat.emerald", "Emerald", 0x031C18, 0x034234, 0x0C614D, 0x42F3B5, 0x008047),
+        new("glasschat.abyssal", "Abyssal", 0x020C16, 0x031E30, 0x0A4959, 0x56F5FF, 0x008C92,
+            Artwork: new("Abyssal", new(0.844f, 0.254f), 0x00BADF, 0x66F8FF, 0xEBFFFF)),
+        new("glasschat.sakura", "Sakura", 0x140813, 0x2C0E20, 0x672139, 0xFFA7BB, 0xCA325F,
+            Artwork: new("Sakura", new(0.805f, 0.274f), 0xF45984, 0xFFBD95, 0xFFF4D9)),
+        new("glasschat.voidling", "Voidling", 0x07040C, 0x13081F, 0x492161, 0xD494FF, 0x9025D1,
+            Artwork: new("Voidling", new(0.797f, 0.433f), 0xA12FFF, 0xDEA9FF, 0xFBE6FF, Opacity: 0.82f, CornerExtent: 0.58f, Eclipse: true)),
         new("glasschat.onyx", "Onyx", 0x09090B, 0x101013, 0x38383C, 0xB8B8BD, 0x49494E),
-        new("glasschat.diamond", "Diamond", 0x151D30, 0x283656, 0x526481, 0xF0F8FF, 0x627594, Prismatic: true),
         new("glasschat.ruby", "Ruby", 0x220310, 0x520518, 0x82132D, 0xFF3957, 0xBD002A),
-        new("glasschat.stained", "Stained", 0x0B0A20, 0x181735, 0x40305D, 0xBA83FF, 0x66259D, true),
     ];
 
     private JewelTheme? Jewel;
@@ -31,6 +44,7 @@ public sealed partial class GlassHost
     {
         { Mosaic: true } => MathF.Ceiling((72f * MosaicScale + 4f) * ImGuiHelpers.GlobalScale),
         { Prismatic: true } => MathF.Ceiling(12f * ImGuiHelpers.GlobalScale),
+        { Artwork: not null } => MathF.Ceiling(21f * ImGuiHelpers.GlobalScale),
         _ => 0f,
     };
 
@@ -90,6 +104,12 @@ public sealed partial class GlassHost
         {
             if (mosaic && DrawMosaic(draw, min, size, alpha))
                 return;
+
+            if (Jewel?.Artwork is { } scene)
+            {
+                DrawScene(scene, draw, min, size, radius, scale, alpha);
+                return;
+            }
 
             if (Jewel?.Prismatic == true)
             {
@@ -206,6 +226,107 @@ public sealed partial class GlassHost
         }
     }
 
+    private static void DrawScene(Scene scene, ImDrawListPtr draw, Vector2 min, Vector2 size,
+        float radius, float scale, float alpha)
+    {
+        var max = min + size;
+        const float cornerSize = 58f;
+        var unit = MathF.Min(scale, MathF.Min(size.X, size.Y) / (2f * cornerSize));
+        if (unit <= 0f)
+            return;
+
+        var sky = Plugin.TextureProvider.GetFromManifestResource(typeof(GlassHost).Assembly,
+            scene.Background).GetWrapOrDefault();
+        if (sky != null)
+        {
+            // Crop around the focal point without stretching the art. It stays
+            // at the same relative position in both wide chat and tall pop-outs.
+            var ratio = size.X * sky.Height / (size.Y * sky.Width);
+            var span = Vector2.Min(Vector2.One, new Vector2(ratio, 1f / ratio));
+            var anchor = scene.Anchor;
+            var uv = anchor * (Vector2.One - span);
+            draw.AddImageRounded(sky.Handle, min, max, uv, uv + span,
+                Color.FromHex(0xFFFFFF, scene.Opacity * alpha).ToAbgr(), radius, ImDrawFlags.RoundCornersAll);
+
+            if (scene.Eclipse)
+            {
+                // Feather a dark veil over the bright rim, following the artwork's
+                // crop. The eclipse radius is about 58 pixels in the 1536px sky.
+                var centre = min + size * anchor;
+                var eclipse = size.X / span.X * (58f / 1536f);
+                var veil = Color.FromHex(0x080411, 0.045f * alpha).ToAbgr();
+                for (var i = 0; i < 5; i++)
+                    draw.AddCircleFilled(centre, eclipse * (1.05f + i * 0.1f), veil);
+            }
+        }
+
+        var inset = new Vector2(5f * unit);
+        var rounding = MathF.Max(radius - inset.X, 3f * unit);
+        draw.AddRect(min + inset, max - inset, Color.FromHex(scene.Glow, 0.055f * alpha).ToAbgr(),
+            rounding, ImDrawFlags.None, 10f * unit);
+        draw.AddRect(min + inset, max - inset, Color.FromHex(scene.Eclipse ? 0xB048FFu : scene.Glow, 0.09f * alpha).ToAbgr(),
+            rounding, ImDrawFlags.None, 5f * unit);
+        draw.AddRect(min + inset, max - inset, Color.FromHex(scene.Eclipse ? 0xBF65FFu : scene.Glow, 0.16f * alpha).ToAbgr(),
+            rounding, ImDrawFlags.None, 3f * unit);
+        draw.AddRect(min + inset, max - inset, Color.FromHex(scene.Rim, 0.92f * alpha).ToAbgr(),
+            rounding, ImDrawFlags.None, 1.2f * unit);
+
+        // Stationary glints stay clear of the corners even on narrow pop-outs.
+        var halfWidth = MathF.Min(30f * unit, (size.X - 2f * cornerSize * unit) * 0.12f);
+        if (halfWidth > 1f)
+        {
+            var clear = Color.FromHex(scene.Eclipse ? 0xCE80FFu : scene.Glow, 0f).ToAbgr();
+            var light = Color.FromHex(scene.Highlight, 0.82f * alpha).ToAbgr();
+            var along = new Vector2(halfWidth, 0f);
+            var across = new Vector2(0f, 4f * unit);
+            foreach (var fraction in (ReadOnlySpan<float>)[0.32f, 0.79f])
+            {
+                var x = (size.X - 2f * cornerSize * unit) * fraction + cornerSize * unit;
+                var offset = new Vector2(x, inset.Y);
+                foreach (var point in (ReadOnlySpan<Vector2>)[min + offset, max - offset])
+                {
+                    draw.AddRectFilledMultiColor(point - along - across, point, clear, clear, light, clear);
+                    draw.AddRectFilledMultiColor(point - across, point + along, clear, clear, clear, light);
+                    draw.AddRectFilledMultiColor(point - along, point + across, clear, light, clear, clear);
+                    draw.AddRectFilledMultiColor(point, point + along + across, light, clear, clear, clear);
+                }
+            }
+        }
+        inset += new Vector2(2f * unit);
+        draw.AddRect(min + inset, max - inset, Color.FromHex(scene.Eclipse ? 0xA452DEu : scene.Glow, 0.58f * alpha).ToAbgr(), rounding);
+
+        var crystal = Plugin.TextureProvider.GetFromManifestResource(typeof(GlassHost).Assembly,
+            scene.Corner).GetWrapOrDefault();
+        if (crystal == null)
+            return;
+
+        // Voidling has transparent margins. The other sprites fill the texture.
+        var extent = scene.CornerExtent;
+        // Mirror its UVs so all four gems stay square at every UI scale.
+        var corner = new Vector2(cornerSize * unit);
+        var colour = Color.FromHex(0xFFFFFF, alpha).ToAbgr();
+        for (var i = 0; i < 4; i++)
+        {
+            var right = (i & 1) != 0;
+            var lower = (i & 2) != 0;
+            var pos = new Vector2(right ? max.X - corner.X : min.X, lower ? max.Y - corner.Y : min.Y);
+            var start = new Vector2(right ? extent : 0f, lower ? extent : 0f);
+            draw.AddImage(crystal.Handle, pos, pos + corner, start, new Vector2(extent) - start, colour);
+            if (!scene.Eclipse)
+                continue;
+
+            // Keep the jewel's facets crisp when the filigree is downsampled.
+            var gem = new Vector2(right ? max.X : min.X, lower ? max.Y : min.Y)
+                      + new Vector2(right ? -11 : 11, lower ? -11 : 11) * unit;
+            var dx = new Vector2(4f * unit, 0f);
+            var dy = new Vector2(0f, 5f * unit);
+            draw.AddTriangleFilled(gem - dy, gem + dx, gem, Color.FromHex(0xF3CEFF, alpha).ToAbgr());
+            draw.AddTriangleFilled(gem, gem + dx, gem + dy, Color.FromHex(0x9827E1, alpha).ToAbgr());
+            draw.AddTriangleFilled(gem, gem + dy, gem - dx, Color.FromHex(0x5B109C, alpha).ToAbgr());
+            draw.AddTriangleFilled(gem - dx, gem - dy, gem, Color.FromHex(0xC566FF, alpha).ToAbgr());
+        }
+    }
+
     private static bool DrawMosaic(ImDrawListPtr draw, Vector2 min, Vector2 size, float alpha)
     {
         var texture = Plugin.TextureProvider.GetFromManifestResource(typeof(GlassHost).Assembly,
@@ -282,7 +403,7 @@ public sealed partial class GlassHost
         var style = ImGui.GetStyle();
         var rounding = tab ? style.TabRounding : style.FrameRounding;
         var accent = CurrentLook.Accent;
-        var strength = style.Alpha * (Jewel.Prismatic
+        var strength = style.Alpha * (Jewel.Prismatic || Jewel.Artwork != null
             ? active ? 1f : tab ? 0.58f : 0.88f
             : active ? 0.95f : tab ? 0.32f : 0.65f);
         draw.AddRect(min, max, accent.WithAlpha(strength).ToAbgr(), rounding);

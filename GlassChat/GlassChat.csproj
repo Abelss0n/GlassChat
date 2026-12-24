@@ -1,6 +1,6 @@
 <Project Sdk="Dalamud.NET.Sdk/15.0.0">
     <PropertyGroup>
-        <Version>0.1.6</Version>
+        <Version>0.1.7</Version>
         <ImplicitUsings>enable</ImplicitUsings>
     </PropertyGroup>
 
@@ -36,6 +36,12 @@
     <ItemGroup>
         <EmbeddedResource Include="images\StainedFrame.png" LogicalName="GlassChat.StainedFrame.png" />
         <EmbeddedResource Include="images\StainedPanes.png" LogicalName="GlassChat.StainedPanes.png" />
+        <EmbeddedResource Include="images\Voidling.png" LogicalName="GlassChat.Voidling.png" />
+        <EmbeddedResource Include="images\VoidlingCorner.png" LogicalName="GlassChat.VoidlingCorner.png" />
+        <EmbeddedResource Include="images\Abyssal.png" LogicalName="GlassChat.Abyssal.png" />
+        <EmbeddedResource Include="images\AbyssalCorner.png" LogicalName="GlassChat.AbyssalCorner.png" />
+        <EmbeddedResource Include="images\Sakura.png" LogicalName="GlassChat.Sakura.png" />
+        <EmbeddedResource Include="images\SakuraCorner.png" LogicalName="GlassChat.SakuraCorner.png" />
         <Content Include="SharedEmoteList.json">
             <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
         </Content>

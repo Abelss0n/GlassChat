@@ -28,6 +28,14 @@ tags:
   - Chat
   - Replacement
 changelog: |-
+  0.1.7
+  - Added three illustrated themes in Settings > GlassChat > Theme.
+  - ★ Abyssal brings glowing jellyfish and turquoise light to deep blue glass.
+  - ★ Sakura pairs moonlit cherry blossoms with a rose-gold frame.
+  - ★ Voidling surrounds a dark eclipse with violet aether and crystal corners.
+  - Abyssal and Sakura let more of the game world show through their backgrounds than Voidling.
+  - ★ Stained and ★ Diamond now appear directly below Default. Your saved theme stays selected.
+
   0.1.6
   - Reduced the work needed to draw long chat histories by grouping messages outside the visible area.
   - Improved text wrapping when resizing the main chat window and pop-outs. Each window now measures messages independently.
