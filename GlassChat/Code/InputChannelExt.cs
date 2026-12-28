@@ -39,8 +39,8 @@ public static class InputChannelExt
         InputChannel.ExtraChatLinkshell6 => ChatType.ExtraChatLinkshell6,
         InputChannel.ExtraChatLinkshell7 => ChatType.ExtraChatLinkshell7,
         InputChannel.ExtraChatLinkshell8 => ChatType.ExtraChatLinkshell8,
-        InputChannel.Invalid => ChatType.Echo,
-        _ => throw new ArgumentOutOfRangeException(nameof(input), input, null),
+        // No input channel is selected. Echo is a message type only.
+        _ => default,
     };
 
     public static uint LinkshellIndex(this InputChannel channel) => channel switch
@@ -72,7 +72,7 @@ public static class InputChannelExt
         _ => uint.MaxValue,
     };
 
-    public static string Prefix(this InputChannel channel) => channel switch
+    public static string? Prefix(this InputChannel channel) => channel switch
     {
         InputChannel.Tell => "/t",
         InputChannel.Say => "/s",
@@ -107,7 +107,7 @@ public static class InputChannelExt
         InputChannel.ExtraChatLinkshell6 => "/ecl6",
         InputChannel.ExtraChatLinkshell7 => "/ecl7",
         InputChannel.ExtraChatLinkshell8 => "/ecl8",
-        _ => "/e",
+        _ => null,
     };
 
     public static IEnumerable<TextCommand>? TextCommands(this InputChannel channel)
@@ -187,9 +187,5 @@ public static class InputChannelExt
         _ => false,
     };
 
-    public static bool IsValid(this InputChannel channel) => channel switch
-    {
-        InputChannel.Invalid => false,
-        _ => true,
-    };
+    public static bool IsValid(this InputChannel channel) => channel.Prefix() != null;
 }

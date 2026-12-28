@@ -373,6 +373,24 @@ public class Tab
     [NonSerialized] internal MessageLayout MainLayout = new();
     [NonSerialized] internal MessageLayout PopoutLayout = new();
 
+    internal bool HasFixedChannel() => Channel is { } channel && channel.IsValid();
+
+    internal InputChannel ActiveInputChannel() => CurrentChannel.UseTempChannel
+        ? CurrentChannel.TempChannel
+        : Channel ?? CurrentChannel.Channel;
+
+    // Older settings could pin a tab to Invalid (shown as Echo). Keep plain
+    // text blocked until the user explicitly chooses a real destination.
+    internal bool RepairFixedChannel(InputChannel channel)
+    {
+        if (Channel == null || HasFixedChannel() || !channel.IsValid())
+            return false;
+
+        Channel = null;
+        CurrentChannel = new UsedChannel { Channel = channel };
+        return true;
+    }
+
     // Keep the displayed recipient and the send path in sync, including one-off replies.
     public TellTarget? GetActiveTellTarget()
     {

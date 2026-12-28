@@ -227,9 +227,9 @@ public sealed unsafe class Chat : IDisposable
         if (agent == null)
             return ret;
 
-        var channel = (uint) RaptureShellModule.Instance()->ChatType;
-        if (channel is 17 or 18)
-            channel = (uint) InputChannel.Tell;
+        var channel = NativeInputChannel((uint) RaptureShellModule.Instance()->ChatType);
+        if (channel == null)
+            return ret;
 
         var name = SeString.Parse(agent->ChannelLabel);
         if (name.Payloads.Count == 0)
@@ -244,7 +244,7 @@ public sealed unsafe class Chat : IDisposable
 
         string? playerName = null;
         ushort worldId = 0;
-        if (channel == (uint) InputChannel.Tell)
+        if (channel == InputChannel.Tell)
         {
             playerName = SeString.Parse(agent->TellPlayerName).TextValue;
             worldId = agent->TellWorldId;
@@ -253,12 +253,20 @@ public sealed unsafe class Chat : IDisposable
 
         Plugin.CurrentTab.CurrentChannel = new UsedChannel
         {
-            Channel = (InputChannel) channel,
+            Channel = channel.Value,
             Name = nameChunks,
             TellTarget = playerName != null ? new TellTarget(playerName, worldId, 0, 0) : null
         };
 
         return ret;
+    }
+
+    // Only persistent game channels can replace the tab's last known destination.
+    // Tell modes 17 and 18 use the same target handling as a regular tell.
+    internal static InputChannel? NativeInputChannel(uint mode)
+    {
+        var channel = mode is 17 or 18 ? InputChannel.Tell : (InputChannel) mode;
+        return channel.IsValid() && !channel.IsExtraChatLinkshell() ? channel : null;
     }
 
     private void ReplyInSelectedChatModeDetour(RaptureShellModule* agent)
@@ -270,7 +278,7 @@ public sealed unsafe class Chat : IDisposable
             return;
         }
 
-        SetChannelWithExtraChat((InputChannel) replyMode);
+        SetChannelWithExtraChat(NativeInputChannel((uint) replyMode));
         ReplyInSelectedChatModeHook!.Original(agent);
     }
 
@@ -328,6 +336,9 @@ public sealed unsafe class Chat : IDisposable
     /// </summary>
     public static bool IsChannelOrExistingLinkshell(InputChannel channel)
     {
+        if (!channel.IsValid())
+            return false;
+
         var idx = channel.LinkshellIndex();
         if (idx == uint.MaxValue || channel.IsExtraChatLinkshell())
             return true;
@@ -405,7 +416,8 @@ public sealed unsafe class Chat : IDisposable
 
     public void SetChannelWithExtraChat(InputChannel? channel)
     {
-        channel ??= InputChannel.Say;
+        if (channel?.Prefix() is not { } prefix)
+            return;
         if (channel != InputChannel.Tell)
         {
             Plugin.CurrentTab.CurrentChannel.TellTarget = null;
@@ -418,14 +430,14 @@ public sealed unsafe class Chat : IDisposable
         {
             // Check that the command is registered in Dalamud so the game code
             // never sees the command itself.
-            if (!Plugin.CommandManager.Commands.ContainsKey(channel.Value.Prefix()))
+            if (!Plugin.CommandManager.Commands.ContainsKey(prefix))
                 return;
 
             // Send the command through the game chat. We can't call
             // ICommandManager.ProcessCommand() here because ExtraChat only
             // registers stub handlers and actually processes its commands in a
             // SendMessage detour.
-            var bytes = Encoding.UTF8.GetBytes(channel.Value.Prefix());
+            var bytes = Encoding.UTF8.GetBytes(prefix);
             ChatBox.SendMessageUnsafe(bytes);
 
             Plugin.CurrentTab.CurrentChannel.Channel = channel.Value;

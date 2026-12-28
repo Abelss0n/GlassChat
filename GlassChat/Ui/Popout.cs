@@ -145,16 +145,16 @@ public class Popout : Window, IChatWindow
             return;
 
         // This tab has a fixed channel, so we force this channel to be always set as current
-        if (Tab.Channel is not null)
-            Tab.CurrentChannel.SetChannel(Tab.Channel.Value);
+        if (Tab.Channel is { } fixedChannel && fixedChannel.IsValid())
+            Tab.CurrentChannel.SetChannel(fixedChannel);
 
         using (ImRaii.PushStyle(ImGuiStyleVar.ItemSpacing, Vector2.Zero))
             Plugin.ChatLog.DrawChannelName(Tab);
 
-        if (ImGuiUtil.IconButton(FontAwesomeIcon.Comment) && Tab.Channel is null)
+        if (ImGuiUtil.IconButton(FontAwesomeIcon.Comment) && !Tab.HasFixedChannel())
             ImGui.OpenPopup(ChatChannelPicker);
 
-        if (Tab.Channel is not null && ImGui.IsItemHovered())
+        if (Tab.HasFixedChannel() && ImGui.IsItemHovered())
             ImGuiUtil.Tooltip(Language.ChatLog_SwitcherDisabled);
 
         using (var popup = ImRaii.Popup(ChatChannelPicker))
@@ -163,7 +163,12 @@ public class Popout : Window, IChatWindow
             {
                 foreach (var (name, channel) in GetValidPopupChannels())
                     if (ImGui.Selectable(name))
-                        Tab.CurrentChannel.SetChannel(channel);
+                    {
+                        if (Tab.RepairFixedChannel(channel))
+                            Plugin.SaveConfig();
+                        else
+                            Tab.CurrentChannel.SetChannel(channel);
+                    }
             }
         }
 
@@ -226,7 +231,7 @@ public class Popout : Window, IChatWindow
             // registered. The command gets registered only if a
             // linkshell is assigned (and even gets unassigned if the
             // index changes!).
-            if (channel.IsExtraChatLinkshell() && !Plugin.CommandManager.Commands.ContainsKey(channel.Prefix()))
+            if (channel.IsExtraChatLinkshell() && !Plugin.CommandManager.Commands.ContainsKey(channel.Prefix()!))
                 continue;
 
             channels.Add(name, channel);

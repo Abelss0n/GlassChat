@@ -1,5 +1,6 @@
 ﻿using System.Collections.Concurrent;
 using System.Web;
+using GlassChat.Code;
 using GlassChat.Http.MessageProtocol;
 using GlassChat.Util;
 using Lumina.Data.Files;
@@ -199,8 +200,16 @@ public class RouteController
             return;
         }
 
-        if (!await ApplyToSession(ctx, session, () => HostContext.Core.SendHandler.SendWithoutContext(content.Message)))
+        var sent = false;
+        if (!await ApplyToSession(ctx, session, () => sent = HostContext.Core.SendHandler.SendWithoutContext(content.Message)))
             return;
+
+        if (!sent)
+        {
+            ctx.Response.StatusCode = 409;
+            await ctx.Response.Send(JsonConvert.SerializeObject(new ErrorResponse("Choose a chat channel first.")));
+            return;
+        }
 
         ctx.Response.StatusCode = 201;
         await ctx.Response.Send(JsonConvert.SerializeObject(new OkResponse("Message was send to the channel.")));
@@ -213,7 +222,7 @@ public class RouteController
             return;
 
         var channel = JsonConvert.DeserializeObject<IncomingChannel>(ctx.Request.DataAsString, JsonSettings);
-        if (!Enum.IsDefined(channel.Channel))
+        if (!channel.Channel.IsValid())
         {
             ctx.Response.StatusCode = 400;
             await ctx.Response.Send(JsonConvert.SerializeObject(new ErrorResponse("Invalid channel received.")));

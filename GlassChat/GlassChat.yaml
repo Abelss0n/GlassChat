@@ -28,6 +28,11 @@ tags:
   - Chat
   - Replacement
 changelog: |-
+  0.1.8
+  - Fixed a bug that could leave chat stuck in Echo. Using /echo or /e keeps your current channel selected.
+  - Removed Echo from the fixed input channel options. If a tab was already stuck in Echo, use the channel picker to choose where to send messages.
+  - If GlassChat can't determine the destination, it keeps your in-game draft and asks you to choose a channel before sending.
+
   0.1.7
   - Added three illustrated themes in Settings > GlassChat > Theme.
   - ★ Abyssal brings glowing jellyfish and turquoise light to deep blue glass.

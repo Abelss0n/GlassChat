@@ -157,7 +157,7 @@ public sealed class Tabs : ISettingsTab
                             tab.Channel = null;
 
                         foreach (var channel in Enum.GetValues<InputChannel>())
-                            if (ImGui.Selectable(channel.ToChatType().Name(), tab.Channel == channel))
+                            if (channel.IsValid() && ImGui.Selectable(channel.ToChatType().Name(), tab.Channel == channel))
                                 tab.Channel = channel;
                     }
                 }

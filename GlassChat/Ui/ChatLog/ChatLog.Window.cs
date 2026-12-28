@@ -179,6 +179,9 @@ public partial class ChatLog : Window, IChatWindow
         var (info, reason, target) = (args.ChannelSwitchInfo, args.TellReason, args.TellTarget);
         if (info.Channel != null)
         {
+            if (!info.Channel.Value.IsValid())
+                return;
+
             var targetChannel = info.Channel;
             if (info.Channel is InputChannel.Tell)
             {
@@ -294,12 +297,12 @@ public partial class ChatLog : Window, IChatWindow
         TextSelection.Clear();
 
         // Use the fixed channel if set by the user, or set it to the current tabs channel if this tab wasn't accessed before
-        if (newTab.Channel is not null)
-            newTab.CurrentChannel.Channel = newTab.Channel.Value;
-        else if (newTab.CurrentChannel.Channel is InputChannel.Invalid)
-            newTab.CurrentChannel = previousTab.CurrentChannel;
+        if (newTab.Channel is { } fixedChannel && fixedChannel.IsValid())
+            newTab.CurrentChannel.Channel = fixedChannel;
+        else if (newTab.Channel == null && !newTab.CurrentChannel.Channel.IsValid())
+            newTab.CurrentChannel = previousTab.CurrentChannel.Clone();
 
-        Plugin.Functions.Chat.SetChannelWithExtraChat(newTab.CurrentChannel.Channel);
+        Plugin.Functions.Chat.SetChannelWithExtraChat(newTab.Channel ?? newTab.CurrentChannel.Channel);
 
         // Inform the webinterface about tab switch
         // TODO implement tabs in the webinterface
@@ -466,8 +469,8 @@ public partial class ChatLog : Window, IChatWindow
         var activeTab = Plugin.CurrentTab;
 
         // This tab has a fixed channel, so we force this channel to be always set as current
-        if (activeTab.Channel is not null)
-            activeTab.CurrentChannel.SetChannel(activeTab.Channel.Value);
+        if (activeTab.Channel is { } fixedChannel && fixedChannel.IsValid())
+            activeTab.CurrentChannel.SetChannel(fixedChannel);
 
         if (Plugin.Config.PreviewPosition is PreviewPosition.Inside && Plugin.InputPreview.IsDrawable)
             Plugin.InputPreview.DrawPreview();
@@ -478,10 +481,10 @@ public partial class ChatLog : Window, IChatWindow
 
         DrawCollapseButton();
 
-        if (ImGuiUtil.IconButton(FontAwesomeIcon.Comment) && activeTab.Channel is null)
+        if (ImGuiUtil.IconButton(FontAwesomeIcon.Comment) && !activeTab.HasFixedChannel())
             ImGui.OpenPopup(ChatChannelPicker);
 
-        if (activeTab.Channel is not null && ImGui.IsItemHovered())
+        if (activeTab.HasFixedChannel() && ImGui.IsItemHovered())
             ImGuiUtil.Tooltip(Language.ChatLog_SwitcherDisabled);
 
         using (var popup = ImRaii.Popup(ChatChannelPicker))
@@ -490,7 +493,11 @@ public partial class ChatLog : Window, IChatWindow
             {
                 foreach (var (name, channel) in GetValidChannels())
                     if (ImGui.Selectable(name))
+                    {
+                        if (activeTab.RepairFixedChannel(channel))
+                            Plugin.SaveConfig();
                         Plugin.Functions.Chat.SetChannelWithExtraChat(channel);
+                    }
             }
         }
 
@@ -558,7 +565,7 @@ public partial class ChatLog : Window, IChatWindow
             // registered. The command gets registered only if a
             // linkshell is assigned (and even gets unassigned if the
             // index changes!).
-            if (channel.IsExtraChatLinkshell() && !Plugin.CommandManager.Commands.ContainsKey(channel.Prefix()))
+            if (channel.IsExtraChatLinkshell() && !Plugin.CommandManager.Commands.ContainsKey(channel.Prefix()!))
                 continue;
 
             channels.Add(name, channel);

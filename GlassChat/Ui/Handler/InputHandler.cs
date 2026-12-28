@@ -59,9 +59,7 @@ public class InputHandler
 
     public void DrawInputArea(Tab activeTab, float inputWidth, ref bool tellSpecial)
     {
-        var inputType = activeTab.CurrentChannel.UseTempChannel
-            ? activeTab.CurrentChannel.TempChannel.ToChatType()
-            : activeTab.CurrentChannel.Channel.ToChatType();
+        var inputType = activeTab.ActiveInputChannel().ToChatType();
 
         var isCommand = ChatInput.Trim().StartsWith('/');
         if (isCommand)
@@ -141,7 +139,11 @@ public class InputHandler
                 if (submitted)
                 {
                     Plugin.CommandHelpWindow.IsOpen = false;
-                    SendHandler.SendChatBox(activeTab, ref ChatInput, ref tellSpecial);
+                    if (!SendHandler.SendChatBox(activeTab, ref ChatInput, ref tellSpecial))
+                    {
+                        Plugin.ChatGui.PrintError("GlassChat: Message not sent. Choose a chat channel first.");
+                        submitted = false;
+                    }
 
                     if (activeTab.CurrentChannel.UseTempChannel)
                     {

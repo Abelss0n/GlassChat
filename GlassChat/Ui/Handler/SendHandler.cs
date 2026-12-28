@@ -21,25 +21,32 @@ public class SendHandler
         Plugin = plugin;
     }
 
-    public void SendWithoutContext(string message)
+    public bool SendWithoutContext(string message)
     {
         Message = message;
-        SendChatBox(Plugin.CurrentTab, ref Message, ref TellSpecialUnused);
+        return SendChatBox(Plugin.CurrentTab, ref Message, ref TellSpecialUnused);
     }
 
-    public void SendChatBox(Tab activeTab, ref string chatInput, ref bool tellSpecial)
+    public bool SendChatBox(Tab activeTab, ref string chatInput, ref bool tellSpecial)
     {
         if (!string.IsNullOrWhiteSpace(chatInput))
         {
             var trimmed = chatInput.Trim();
+            // Explicit commands (including /echo and /e) never need a channel.
+            // Do not consume a draft or guess its audience if routing is unknown.
+            var command = trimmed.StartsWith('/');
+            var prefix = activeTab.ActiveInputChannel().Prefix();
+            var translated = trimmed.StartsWith("<at:", StringComparison.Ordinal) && HasTranslationCommand(trimmed);
+            if (!command && !translated && !tellSpecial && prefix == null)
+                return false;
+
             AddBacklog(trimmed);
             InputBacklogIdx = -1;
-
-            if (HasTranslationCommand(trimmed))
+            if (translated)
             {
                 activeTab.CurrentChannel.ResetTempChannel();
                 chatInput = string.Empty;
-                return;
+                return true;
             }
 
             if (tellSpecial)
@@ -52,10 +59,10 @@ public class SendHandler
 
                 activeTab.CurrentChannel.ResetTempChannel();
                 chatInput = string.Empty;
-                return;
+                return true;
             }
 
-            if (!trimmed.StartsWith('/'))
+            if (!command)
             {
                 var target = activeTab.GetActiveTellTarget();
                 if (target != null)
@@ -71,7 +78,7 @@ public class SendHandler
 
                         activeTab.CurrentChannel.ResetTempChannel();
                         chatInput = string.Empty;
-                        return;
+                        return true;
                     }
 
                     var reason = target.Reason;
@@ -89,13 +96,10 @@ public class SendHandler
 
                     activeTab.CurrentChannel.ResetTempChannel();
                     chatInput = string.Empty;
-                    return;
+                    return true;
                 }
 
-                if (activeTab.CurrentChannel.UseTempChannel)
-                    trimmed = $"{activeTab.CurrentChannel.TempChannel.Prefix()} {trimmed}";
-                else
-                    trimmed = $"{(activeTab.Channel ?? activeTab.CurrentChannel.Channel).Prefix()} {trimmed}";
+                trimmed = $"{prefix} {trimmed}";
             }
 
             var bytes = Encoding.UTF8.GetBytes(trimmed);
@@ -106,6 +110,7 @@ public class SendHandler
 
         activeTab.CurrentChannel.ResetTempChannel();
         chatInput = string.Empty;
+        return true;
     }
 
     private bool HasTranslationCommand(string trimmed)

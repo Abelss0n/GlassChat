@@ -92,6 +92,7 @@ public static class ChatTypeExt
     {
         return type switch
         {
+            0 => Language.Options_Tabs_NoInputChannel,
             ChatType.Debug => Language.ChatType_Debug,
             ChatType.Urgent => Language.ChatType_Urgent,
             ChatType.Notice => Language.ChatType_Notice,
